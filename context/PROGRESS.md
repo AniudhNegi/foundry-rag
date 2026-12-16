@@ -34,6 +34,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **Independent local slice (T20, 2026-12-17):** [Reranker boundary](LOCAL_RERANK.md) verifies authorized pair scoring, ordering and a redacted timeout. Hosted cross-encoder remains pending.
 
+**Independent local slice (T21, 2026-12-17):** [Answer and citation guardrails](LOCAL_ANSWERING.md) test source isolation, exact quote validation, abstention and revocation on synthetic evidence. No real workbook, provider inference or authenticated preview endpoint verified.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point
