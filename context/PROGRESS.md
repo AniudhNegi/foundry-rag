@@ -26,6 +26,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **T11 handoff (2026-12-17):** [Telemetry](AZURE_TELEMETRY.md) ships synthetic trace/parent propagation and redaction checks, and a guarded workspace-backed monitoring template. No resources or cost alerts created.
 
+**Independent local slice (T17, 2026-12-17):** [Document chunking](LOCAL_CHUNKING.md) preserves normalized PDF page/table evidence and streamed text line ranges. Synthetic replay, source-policy and oversized evidence tests passed. T17 end-to-end acceptance still depends on actual extraction and ingestion.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point
