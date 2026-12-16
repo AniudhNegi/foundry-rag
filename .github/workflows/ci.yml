@@ -27,6 +27,7 @@ jobs:
           python-version: '3.12'
       - name: Formatting, syntax, build validation and unit tests
         env:
+          PYTHONPATH: src
           PROBE_FAILURE: ${{ inputs.probe_failure || false }}
         run: |
           if [ "$PROBE_FAILURE" = "true" ]; then
