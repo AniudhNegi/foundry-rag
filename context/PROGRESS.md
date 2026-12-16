@@ -36,6 +36,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **Independent local slice (T21, 2026-12-17):** [Answer and citation guardrails](LOCAL_ANSWERING.md) test source isolation, exact quote validation, abstention and revocation on synthetic evidence. No real workbook, provider inference or authenticated preview endpoint verified.
 
+**Local smoke test (2026-12-17):** `PYTHONPATH=src python3 -m foundry_rag.demo` exercises the synthetic chunk-to-preview path and returns 1.29 with page 63. Tests also cover unsupported queries and a revoked preview. This does not satisfy the live T22 browser/workbook milestone.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point

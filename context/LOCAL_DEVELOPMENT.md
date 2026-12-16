@@ -11,3 +11,7 @@ From the project root, set `export PYTHONPATH="$PWD/src"` and optionally load th
 Check endpoints with `curl --fail http://127.0.0.1:8000/healthz` (repeat for 8001 and 8002). Run `python3 -m unittest discover -s tests -v` from the project root. The tests use temporary loopback ports.
 
 These are local process entry points, not a production server or readiness check. The worker does not consume a queue yet, the API does not answer RAG requests, and the web page does not upload files. The Azure-first architecture and citation, security, retrieval and evaluation milestones are unchanged.
+
+## Offline RAG smoke test
+
+From the repository root, run `PYTHONPATH=src python3 -m foundry_rag.demo`. The synthetic path runs block chunking, staging and publication, shared authorization filters, rank fusion, an injected scorer, literal citation validation and a preview. It yields `Document D | 1.29` and page 63. Use `--question "Unrelated question"` to test abstention and `--revoke-preview` to test a fresh access check. All providers and data in this demo are fixtures. It does not ingest the workbook, query Azure, call an LLM or expose an authenticated browser flow.
