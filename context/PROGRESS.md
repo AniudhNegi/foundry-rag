@@ -30,6 +30,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **Independent local slice (T18, 2026-12-17):** [Publication](LOCAL_PUBLICATION.md) verifies manifests, embeddings and per-document writes before a guarded version switch. Synthetic partial-failure replay, dimension check and revocation tests passed. Live adapters remain pending.
 
+**Independent local slice (T19, 2026-12-17):** [Hybrid retrieval](LOCAL_RETRIEVAL.md) tests shared branch filters, deterministic fusion and rejection of stale, cross-tenant and revoked evidence with synthetic branches. Azure Search execution is still pending.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point
