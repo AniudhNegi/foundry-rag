@@ -32,6 +32,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **Independent local slice (T19, 2026-12-17):** [Hybrid retrieval](LOCAL_RETRIEVAL.md) tests shared branch filters, deterministic fusion and rejection of stale, cross-tenant and revoked evidence with synthetic branches. Azure Search execution is still pending.
 
+**Independent local slice (T20, 2026-12-17):** [Reranker boundary](LOCAL_RERANK.md) verifies authorized pair scoring, ordering and a redacted timeout. Hosted cross-encoder remains pending.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point

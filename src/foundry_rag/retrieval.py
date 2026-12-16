@@ -1,6 +1,7 @@
 """Permission-scoped hybrid retrieval and deterministic reciprocal rank fusion."""
 
 from dataclasses import dataclass
+from itertools import islice
 
 from .contracts import Chunk, SourceState, SourceVersion
 
@@ -73,7 +74,7 @@ def hybrid_retrieve(query, *, authorize, bm25, dense, top_k=8, pool_size=32, rrf
         return HybridResult((), (), ())
     search_filter = initial.search_filter()
     branches = [bm25(query, search_filter, pool_size), dense(query, search_filter, pool_size)]
-    branches = [list(branch)[:pool_size] for branch in branches]
+    branches = [list(islice(branch, pool_size)) for branch in branches]
     current = authorize()
     if not isinstance(current, Scope) or current.tenant_id != initial.tenant_id:
         return HybridResult((), (), ())
