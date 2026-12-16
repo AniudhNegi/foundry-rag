@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current phase:** Repository safety. T01 verified locally; T02–T46 are pending. Next: T02, capture workload and release targets. Application code, data-plane validation and deployment are pending.
+**Current phase:** Foundation. T01 is pushed and verified; T02 is complete as an inventory and decision register. Next: T03, define access policy. Application code, data-plane validation and deployment are pending.
+
+**T02 handoff (2026-12-17, Foundry checkout on macOS):** [Workload targets](WORKLOAD_TARGETS.md) inventories the development fixture and records 16 targets with units, proposed owners, and pending decisions across development, staging and production. Validated fixture sizes, WAV/MP4 durations, Git revision tags and evaluation row count; no production targets or capacity were assumed.
 
 **T01 handoff (2026-12-17, Foundry checkout on macOS):** Verified Git exclusions for the workbook, video, answer key, code fixture, representative secrets and build artifacts; source, synthetic fixtures and configuration examples remain trackable. Reviewed all 10 candidate public paths; zero ignored files were tracked or staged. Re-ran 12 ignore and 9 trackability checks before the local commit. No push or private Azure storage upload was performed.
 
