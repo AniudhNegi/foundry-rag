@@ -28,6 +28,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 
 **Independent local slice (T17, 2026-12-17):** [Document chunking](LOCAL_CHUNKING.md) preserves normalized PDF page/table evidence and streamed text line ranges. Synthetic replay, source-policy and oversized evidence tests passed. T17 end-to-end acceptance still depends on actual extraction and ingestion.
 
+**Independent local slice (T18, 2026-12-17):** [Publication](LOCAL_PUBLICATION.md) verifies manifests, embeddings and per-document writes before a guarded version switch. Synthetic partial-failure replay, dimension check and revocation tests passed. Live adapters remain pending.
+
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
 ## Starting point
