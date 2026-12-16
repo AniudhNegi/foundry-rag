@@ -2,7 +2,7 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current phase:** Foundation. T01 is pushed and verified; T02 and T03 are complete as design tasks. T04 management assessment is complete; live data-plane validation remains gated. T05 provides runnable local entry points. T06 hosted CI and T07 local contracts are verified. T08 templates compiled offline; actual deployment is not authorized. T09 storage and messaging templates compiled offline. T10 offline schema and adapters are verified; deployment, quota and real embedding compatibility remain open. Continue independent T11 telemetry work; T12 live provisioning is out of scope. RAG features, live data-plane validation and deployment are pending.
+**Current phase:** Foundation. T01 is pushed and verified; T02 and T03 are complete as design tasks. T04 management assessment is complete; live data-plane validation remains gated. T05 provides runnable local entry points. T06 hosted CI and T07 local contracts are verified. T08 templates compiled offline; actual deployment is not authorized. T09 storage and messaging templates compiled offline. T10 offline schema and adapters are verified; deployment, quota and real embedding compatibility remain open. T11 trace propagation and redaction verified offline; live exporter and alert tests remain open. T12 live provisioning is blocked by the Azure boundary. RAG features, live data-plane validation and deployment are pending.
 
 **T02 handoff (2026-12-17, Foundry checkout on macOS):** [Workload targets](WORKLOAD_TARGETS.md) inventories the development fixture and records 16 targets with units, proposed owners, and pending decisions across development, staging and production. Validated fixture sizes, WAV/MP4 durations, Git revision tags and evaluation row count; no production targets or capacity were assumed.
 
@@ -23,6 +23,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 **T09 handoff (2026-12-17):** [Storage and messaging](AZURE_MESSAGING.md) defines input-only Event Grid routing, separate containers and queues, duplicate and dead-letter handling, scoped workload permissions and Cosmos operational records. Bicep and three disabled parameter profiles verified offline. No live network or data-plane validation.
 
 **T10 handoff (2026-12-17):** [Azure Search and model draft](AZURE_SEARCH.md) defines hybrid-search fields, authorization filters, explicit dimensions and guarded model/extractor resources. Three parameter profiles compile; seven local tests passed. No endpoints or deployments were created. Live quota and model compatibility not validated.
+
+**T11 handoff (2026-12-17):** [Telemetry](AZURE_TELEMETRY.md) ships synthetic trace/parent propagation and redaction checks, and a guarded workspace-backed monitoring template. No resources or cost alerts created.
 
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
