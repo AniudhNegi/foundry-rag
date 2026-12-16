@@ -2,7 +2,7 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current phase:** Foundation. T01 is pushed and verified; T02 and T03 are complete as design tasks. T04 management assessment is complete; live data-plane validation remains gated. Next: T05, bootstrap local entry points. Application code, data-plane validation and deployment are pending.
+**Current phase:** Foundation. T01 is pushed and verified; T02 and T03 are complete as design tasks. T04 management assessment is complete; live data-plane validation remains gated. T05 provides runnable local entry points. Next: T06, add CI. RAG features, live data-plane validation and deployment are pending.
 
 **T02 handoff (2026-12-17, Foundry checkout on macOS):** [Workload targets](WORKLOAD_TARGETS.md) inventories the development fixture and records 16 targets with units, proposed owners, and pending decisions across development, staging and production. Validated fixture sizes, WAV/MP4 durations, Git revision tags and evaluation row count; no production targets or capacity were assumed.
 
@@ -11,6 +11,8 @@ Use this checklist to take the Azure RAG service from its local benchmark to pro
 **T03 handoff (2026-12-17, Foundry checkout on macOS):** [Access policy](ACCESS_POLICY.md) defines seven action-level rules and revocation. Validated the paired fixture against its source ACL. Deployed checks and real Entra group mappings remain pending.
 
 **T04 handoff (2026-12-17):** [Azure fit](AZURE_FIT.md) records management visibility, model quota, unresolved data-plane checks and next steps for Search, reranking and media. No Azure changes; local work can proceed independently.
+
+**T05 handoff (2026-12-17, macOS):** [Local setup](LOCAL_DEVELOPMENT.md) starts API, worker and web processes without credentials or external packages. Verified real entry-point health responses, web landing page and unknown-route behavior from a clean staged export. No cloud calls.
 
 Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
 
