@@ -1,0 +1,98 @@
+# Progress and release checklist
+
+Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
+
+**Current phase:** Repository safety. T01 verified locally; T02–T46 are pending. Next: T02, capture workload and release targets. Application code, data-plane validation and deployment are pending.
+
+**T01 handoff (2026-12-17, Foundry checkout on macOS):** Verified Git exclusions for the workbook, video, answer key, code fixture, representative secrets and build artifacts; source, synthetic fixtures and configuration examples remain trackable. Reviewed all 10 candidate public paths; zero ignored files were tracked or staged. Re-ran 12 ignore and 9 trackability checks before the local commit. No push or private Azure storage upload was performed.
+
+Record completed [task IDs](TASKS.md) here with the environment, date and evidence. Check a phase item once its acceptance criteria have been demonstrated.
+
+## Starting point
+
+- [x] Connect the local Git repository to the public implementation repository `AniudhNegi/foundry-rag`.
+- [x] Confirm Azure management access to `anirudhFoundryTest/rag_foundry_test-proj` in UK South.
+- [x] Prepare [dataset v2.0](../datasets/harbor-v1/README.md) with seven Blob inputs, two Git revisions, source hashes and permissions, and [29 labeled cases](../datasets/harbor-v1/evaluation/questions.jsonl).
+
+## 1. Establish scope and a safe development environment
+
+- [ ] Record expected file sizes, page counts, media duration, repository size, daily ingest volume, query concurrency, permitted regions, retention, and budget.
+- [ ] Agree on how users receive source access. Identify who can upload, connect GitHub repositories, change permissions, replay a job, and view evaluation samples.
+- [ ] Define measurable targets for time to searchable, query latency, availability, recovery time, acceptable data loss, and quality by modality. Record who owns each target.
+- [ ] Before the first public push, configure ignore rules for local data, answers, private fixtures, credentials, and build artifacts. Review the staged file list. Store the workbook and video in access-controlled storage.
+- [ ] Set up the local application, worker and web entry points, pinned dependencies, example configuration, health checks and CI. Prove a clean checkout starts with documented commands.
+
+**Exit check:** A second developer can start the service locally, and the public commit contains only intended files.
+
+## 2. Build the Azure development foundation
+
+- [ ] Inspect existing resources, model deployments, data-plane permissions, regional support and quota. Benchmark extraction, embedding, generation and cross-encoder candidates on representative samples.
+- [ ] Define reproducible infrastructure as code with separate development, staging and production parameters. Include Azure Container Registry, Container Apps and Jobs, Durable Functions and its storage, and their managed identities.
+- [ ] Define Blob containers for inputs, repository snapshots, derived artifacts and failed deliveries. Configure Event Grid filters, Service Bus queues and dead-letter handling, and Cosmos DB job and source-version records.
+- [ ] Define Azure AI Search index schemas and Foundry model deployments. Record embedding dimensions, similarity settings, model versions and capacity. Provision the selected document, image, speech and video services.
+- [ ] Configure Entra authentication, role assignments, Key Vault, TLS, network access and any required private DNS. Link Application Insights, Azure Monitor and Log Analytics. Set budget and quota alerts.
+- [ ] Deploy the development environment. Verify that each workload identity can perform its required operations and that unauthorized operations fail.
+
+**Exit check:** A development worker reads an authorized blob, obtains an embedding, writes a test record, and the query identity can retrieve it. The trace is visible in Application Insights.
+
+## 3. Implement ingestion, chunking and recovery
+
+- [ ] Support direct authorized Blob uploads, initial inventory, create/update/delete events, and scheduled reconciliation. Send source references through queues and isolate output containers from input triggers.
+- [ ] Process large PDFs by page ranges, including OCR, tables and figures. Preserve original page numbers. Stream text and retain section and line boundaries.
+- [ ] Process image OCR and descriptions, audio transcripts, and video scenes, keyframes and narration. Preserve pixel regions or timestamps and distinguish visual evidence from spoken evidence.
+- [ ] Generate chunk metadata during extraction and chunking. Persist stable chunk/source IDs, version, hash, parent, modality, source locator, access policy, and extractor, chunker and embedding versions.
+- [ ] Checkpoint by page range, file or media segment. Use bounded retries with jitter, service retry delays, timeouts and concurrency limits. Persist the failure reason and expose operator replay for exhausted work.
+- [ ] Make duplicate events and partial index writes safe. Verify all required chunks before activating a version. Retire stale chunks, handle source deletion and permission revocation, and reconcile orphaned records.
+
+**Exit check:** Interrupt the workbook mid-ingest, replay a duplicate event and verify one complete searchable version. Replace and delete a test blob, then confirm stale evidence disappears from retrieval and previews.
+
+## 4. Implement GitHub codebase sync
+
+- [ ] Register a read-only GitHub App. Restrict installation to selected repositories, protect its key and webhook secret, and verify webhook signatures before queueing events.
+- [ ] Let an authorized user select a repository and branch. Fetch an exact commit using an installation token, persist the snapshot in Blob Storage, and expose both branch head and searchable commit.
+- [ ] Parse source files by language and symbol, with a line-aware fallback. Apply exclusions and secret scanning. Preserve repository, commit SHA, path, symbol and line range in every code chunk.
+- [ ] Process additions, modifications, renames, deletions, force-pushes and missed events. Deduplicate deliveries and prevent a late job from reactivating an older commit.
+- [ ] Enforce repository access for each querying user. Handle disconnection, installation removal and access changes across search, cached answers and previews.
+
+**Exit check:** Push the fixture’s baseline and updated commits to a dedicated test repository. Confirm the candidate limit changes from 8 to 12, the renamed file resolves at its new path, the deleted file disappears, and citations open the indexed commit.
+
+## 5. Deliver the query API and web app
+
+- [ ] Implement the Sources screen for uploads, GitHub connections, source permissions, processing progress, errors and authorized retries. Expose equivalent authenticated API operations.
+- [ ] Implement Ask with optional collection or repository scope. Resolve permissions on the server and apply them to both retrieval branches. Reject stale versions and revoked sources before reranking.
+- [ ] Run dense vector search and BM25 in Azure AI Search, fuse results with reciprocal rank fusion, and score query–chunk pairs with the Azure-hosted cross-encoder. Version the candidate counts and context budget.
+- [ ] Select diverse evidence, generate a grounded answer and attach claim-level citations. Open PDFs at the page, code at commit and lines, and media at the evidence timestamp. Reauthorize each preview.
+- [ ] Handle inadequate evidence, dependency timeouts, rate limits and unsupported inputs with explicit, testable outcomes. Treat instructions inside source content as untrusted.
+
+**Exit check:** A user can upload a document, follow it to Ready, ask a question and open its citation. The restricted reviewer-note question yields different outcomes for the two fixture groups, with no restricted candidate in the unauthorized trace.
+
+## 6. Instrument and evaluate
+
+- [ ] Propagate trace IDs across event delivery, jobs, extraction, indexing, search, reranking and generation. Log stage, version, duration, attempts and outcome. Apply redaction, retention and telemetry access rules.
+- [ ] Dashboard ingestion lag, GitHub sync lag, oldest queue item, retries, dead letters, service throttling, query latency by stage, token use and cost. Send a test alert and confirm the operator receives it.
+- [ ] Run the baseline Git case before the second push and the remaining 28 cases afterward. Use the manifest’s permissions. Keep evaluation answers outside the search index.
+- [ ] Compare BM25-only, dense-only, fused and reranked results at the same cutoff. Log Recall@K, MRR and NDCG where labels support them. Evaluate groundedness, relevance, citation support, completeness, abstention and authorization.
+- [ ] Log dataset/rubric versions, thresholds, model/index versions, rankings, scores and trace IDs. Review failures by modality. Add representative held-out cases and larger stress files before choosing production thresholds.
+
+**Exit check:** Produce a repeatable evaluation report with stage-by-stage comparisons, observed failures and release thresholds. Block release if unauthorized evidence reaches the model.
+
+## 7. Deploy to staging and rehearse release
+
+- [ ] Configure GitHub Actions with federated Azure identity, scoped environment permissions and protected production deployment. Build and scan images once, push to Azure Container Registry, and promote the same digests.
+- [ ] Run CI for unit and integration coverage of authorization, citations, retries, sync ordering and index activation. Validate infrastructure changes and review the proposed resource and role changes.
+- [ ] Deploy staging infrastructure, model endpoints, indexes, app revisions, workers and event subscriptions in dependency order. Verify identity, DNS, secrets, health probes and webhook delivery.
+- [ ] Run end-to-end tests through the browser and API for every modality. Test concurrent queries during reindexing, interrupted media jobs, provider throttling, dead-letter replay and permission revocation.
+- [ ] Load-test representative file sizes and query concurrency. Compare freshness, p95 latency, throughput, cost and answer quality against the agreed targets.
+- [ ] Rehearse app rollback, index/version switching, queue draining and compatible worker upgrades. Restore job state and rebuild a test index from Blob snapshots. Record observed recovery time.
+
+**Exit check:** The release candidate passes the agreed gates, and an operator demonstrates rollback and recovery with recorded timings.
+
+## 8. Release and operate production
+
+- [ ] Confirm production capacity, region, access assignments, secrets, retention, backup policies, budget alerts and on-call ownership. Record the previous working release and rollback triggers.
+- [ ] Deploy the tested artifacts and infrastructure. Validate identity and connectivity, then ingest a small authorized collection and connect a pilot repository.
+- [ ] Smoke-test a cited answer, a denied query, a blob update and a GitHub push. Check traces, source freshness, alerts and estimated cost before expanding traffic and backfilling existing sources.
+- [ ] Monitor error rate, latency, backlog, citation quality and spend during rollout. Pause expansion or revert the application and index if release thresholds are breached.
+- [ ] Publish runbooks covering failed ingestion, webhook reconciliation, quota exhaustion, access revocation, reindexing and recovery. Assign owners for dependency updates, credential rotation, restore drills and evaluation review.
+
+**Release evidence:** Link the deployed commit and image digests, infrastructure deployment, index and model versions, evaluation report, monitoring dashboard, rollback record and on-call runbook.

@@ -1,0 +1,42 @@
+# Local/private inputs and evaluation data
+/datasets/
+/data/
+/artifacts/
+/outputs/
+/eval-results/
+/evaluation-results/
+**/private-fixtures/
+**/answer-keys/
+
+# Credentials and local identity state
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.tfstate
+*.tfstate.*
+credentials.json
+secrets.json
+local.settings.json
+/.azure/
+/.terraform/
+
+# Dependencies, caches, and build artifacts
+.DS_Store
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+node_modules/
+dist/
+build/
+*.egg-info/
