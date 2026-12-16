@@ -1,0 +1,37 @@
+name: Foundry CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      probe_failure:
+        description: Run a synthetic formatting failure to verify CI fails closed
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Formatting, syntax, build validation and unit tests
+        env:
+          PROBE_FAILURE: ${{ inputs.probe_failure || false }}
+        run: |
+          if [ "$PROBE_FAILURE" = "true" ]; then
+            printf 'value = 1  \n' > tests/_ci_synthetic_failure.py
+          fi
+          python scripts/check_ci.py
+          python -m compileall -q src
+          python -m unittest discover -s tests -v
