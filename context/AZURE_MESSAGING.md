@@ -7,3 +7,22 @@ Event Grid sends to the Blob-ingest queue through its system-assigned identity. 
 Storage containers do not allow anonymous access, shared keys are disabled, and network access defaults to deny. The storage and Service Bus configurations explicitly allow the trusted-service bypass needed for authenticated Event Grid push; this is not unrestricted public ingress. Have the owner approve the network exception, private endpoints/DNS, the supporting broker tier and actual routing before production deployment. The Event Grid identity has only queue send and failed-container write permissions. API, processor and GitHub worker get container-specific access. Webhook sends only GitHub jobs; only the orchestrator receives the processing queues.
 
 Cosmos holds source, job and publication records keyed by source identity. The API reads the operational database and the orchestrator writes it. Configure job TTL, derived/snapshot/failed retention and queue TTL explicitly. No automatic input deletion is configured; invoke policy-aware application deletion after owner-approved retention. Live DNS and resource permissions, deployment settings, data-plane behavior, retention values and all paid capacity remain unverified and unapproved.
+
+## Version-pinned citation previews
+
+`AzureBlob` reads only server-configured containers over HTTPS using an
+Entra token for `https://storage.azure.com/.default`. The authorized API
+identity should have container-scoped Blob Data Reader, not account keys.
+A trusted locator record maps a citation to an exact derived preview
+artifact, Blob version ID, strong ETag and bounded byte range. It does not
+interpret PDF page numbers as file offsets or accept a path from the caller.
+
+The read pins the version with `versionid`, sends `If-Match` and verifies
+the returned range, length and ETag before using the bytes. The shared
+citation gate checks access before resolving a path and after the read.
+Provider failures do not fall back to the latest Blob version. A future
+HTTP route must choose a safe response content type; this adapter does not
+serve stored HTML or forward storage response headers.
+
+Tests simulate the Blob response. A deployed storage account, creation of
+derived preview artifacts, and live access tests are separate steps.
