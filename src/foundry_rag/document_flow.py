@@ -1,0 +1,89 @@
+"""Join authorized document ingestion and queries to the existing provider ports."""
+
+from dataclasses import dataclass
+
+from .answering import Answer, answer, preview
+from .azure_blob import MAX_PREVIEW_BYTES
+from .contracts import Chunk, Citation, SourceState, SourceVersion
+from .publication import PublicationError
+from .retrieval import Scope
+
+
+def ingest_document(source, chunks, *, catalog, blob_writer, search_writer, embed,
+                    expected_revision, batch_size=8):
+    """Publish a staged source after the trusted caller has authorized the worker."""
+    if not isinstance(source, SourceVersion) or source.state is not SourceState.STAGED:
+        raise ValueError("ingestion requires a staged source")
+    if type(batch_size) is not int or not 1 <= batch_size <= 8:
+        raise ValueError("ingestion batch must be between 1 and 8 chunks")
+    chunks = tuple(chunks)
+    if not chunks or any(not isinstance(c, Chunk) or c.citation.source != source for c in chunks):
+        raise ValueError("all chunks must belong to the staged source")
+    if len({c.key for c in chunks}) != len(chunks):
+        raise ValueError("ingestion manifest contains duplicate chunks")
+    by_citation = {}
+    for chunk in chunks:
+        if len(chunk.text) > 8192:
+            raise ValueError("chunk is too large to embed")
+        by_citation.setdefault(chunk.citation, []).append(chunk.text)
+    previews = {cite: "\n\n".join(text).encode("utf-8") for cite, text in by_citation.items()}
+    if any(len(data) > MAX_PREVIEW_BYTES for data in previews.values()):
+        raise ValueError("a derived preview exceeds the size limit")
+    revision = catalog.stage(source, expected_revision)
+    if revision is None:
+        raise PublicationError("ingestion authorization or source revision changed")
+    targets = tuple(blob_writer.save(cite, data) for cite, data in previews.items())
+    candidate = catalog.candidate(source, chunks, targets)
+    return search_writer.publish(source, chunks, batch_size=batch_size, embed=embed,
+                                 publication=candidate, expected_revision=revision)
+
+
+@dataclass(frozen=True)
+class DocumentPreview:
+    citation: Citation
+    content: bytes
+
+
+class DocumentQuery:
+    """Bind the caller's current ACL to one source, not a client-selected identity."""
+
+    def __init__(self, catalog, search, blob, models, can_read):
+        if models.config.dimensions != search.config.dimensions:
+            raise ValueError("query model and Search index dimensions differ")
+        self.catalog, self.search, self.blob, self.models = catalog, search, blob, models
+        self.can_read = can_read
+
+    def _snapshot(self):
+        manifest = self.catalog.active_manifest()
+        if manifest is not None:
+            source, version, ids = manifest
+            if version == self.search.config.embedding_version and self.can_read(source) is True:
+                return Scope(source.tenant_id, (source,)), ids
+        return Scope(self.catalog.tenant_id, ()), frozenset()
+
+    def _scope(self):
+        return self._snapshot()[0]
+
+    def query(self, question):
+        ranked = self.search.retrieve(question, authorize=self._scope,
+                                      embed_query=lambda q: self.models.embed([q])[0])
+        scope, ids = self._snapshot()
+        eligible = [chunk for chunk in ranked.evidence if chunk.key in ids and scope.permits(chunk)]
+        if not eligible:
+            return Answer()
+        return answer(question, eligible, authorize=self._scope, choose_quotes=self.models.choose_quotes)
+
+    def resolve(self, evidence_id):
+        def metadata(key):
+            scope, ids = self._snapshot()
+            if key not in ids:
+                return None
+            return self.search.find_evidence(key, scope=scope)
+
+        def read(citation):
+            target = self.catalog.lookup_preview(citation)
+            if target is None:
+                return None
+            return DocumentPreview(citation, self.blob.read(target))
+
+        return preview(evidence_id, authorize=self._scope, find_metadata=metadata, read_preview=read)

@@ -213,6 +213,19 @@ class CosmosPublicationCatalog:
         """Return the active version for the caller's independent authorization check."""
         return self._active()[0]
 
+    def active_manifest(self):
+        """Return the active source, embedding version and immutable evidence IDs."""
+        source, active = self._active()
+        if source is None:
+            return None
+        ids = active.get("manifestIds")
+        version = active.get("embeddingVersion")
+        if (not isinstance(ids, list) or not ids or any(
+            not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key) for key in ids
+        ) or len(ids) != len(set(ids)) or not isinstance(version, str) or not version.strip()):
+            raise CatalogError("Cosmos active manifest was malformed")
+        return source, version, frozenset(ids)
+
     def lookup_preview(self, citation):
         """Call only after authenticating and authorizing the citation."""
         if not isinstance(citation, Citation):

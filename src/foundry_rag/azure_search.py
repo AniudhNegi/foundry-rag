@@ -124,6 +124,22 @@ class AzureSearch(_SearchClient):
         return tuple(chunk for row in payload["value"][:count]
                      if (chunk := _decode(row, scope, self.config.embedding_version)) is not None)
 
+    def find_evidence(self, evidence_id, *, scope):
+        """Look up one evidence ID with the same authorization filter as ranked search."""
+        if (not isinstance(evidence_id, str) or not re.fullmatch(r"[0-9a-f]{64}", evidence_id)
+                or not isinstance(scope, Scope) or not scope.active_sources):
+            return None
+        predicate = scope.search_filter()
+        if len(predicate.encode("utf-8")) > 32000 or len(scope.active_sources) > 128:
+            raise SearchError("authorization scope too large for one Search request")
+        body = {
+            "search": "*", "select": ",".join(_FIELDS), "top": 2,
+            "filter": f"({predicate}) and id eq {odata(evidence_id)}"
+                      f" and embedding_version eq {odata(self.config.embedding_version)}",
+        }
+        found = self._fetch(body, scope, 2)
+        return found[0] if len(found) == 1 and found[0].key == evidence_id else None
+
     def retrieve(self, query, *, authorize, embed_query, top_k=8, pool_size=32):
         """Run filtered BM25 and vector branches; consume only currently authorized results."""
         if not isinstance(query, str) or not query.strip() or len(query) > 4096:

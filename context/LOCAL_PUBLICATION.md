@@ -24,3 +24,14 @@ and [conditional replace](https://learn.microsoft.com/en-us/rest/api/cosmos-db/r
 protocol. The adapter intentionally rejects oversized manifests rather than
 partially activating a source; live identity, private networking, and Azure
 consistency behavior have not yet been tested.
+
+## Integrated document path (synthetic)
+
+`ingest_document` validates and groups citation-bearing chunks, writes previews,
+then publishes through Search and the Cosmos compare-and-swap catalog.
+`DocumentQuery` rechecks the caller's source access and published manifest,
+limits Search to authorized evidence, validates exact quotes, and resolves them to
+a matching version-pinned preview. The integrated test uses the production
+adapters with simulated transports; it exercises the whole page-63 path, partial
+index failure, unauthorized citation lookup and revocation during a preview read.
+The browser upload route and the live Azure run remain separate.
