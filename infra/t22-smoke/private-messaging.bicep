@@ -4,6 +4,7 @@ param expiresUtc string
 param inputStorageName string
 param testNetworkName string
 param workerPrincipalId string
+param workerIdentityId string
 
 var region = 'uksouth'
 var prefix = format('fdrt22-{0}', runId)
@@ -70,7 +71,7 @@ resource sender 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
 }
 resource receiver 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   scope: queue
-  name: guid(queue.id, workerPrincipalId, receiverRole)
+  name: guid(queue.id, workerIdentityId, receiverRole)
   properties: {
     principalId: workerPrincipalId
     principalType: 'ServicePrincipal'

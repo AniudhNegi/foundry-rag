@@ -38,6 +38,7 @@ module messaging './private-messaging.bicep' = if (deployApproved) {
     inputStorageName: data!.outputs.inputStorageName
     testNetworkName: data!.outputs.networkName
     workerPrincipalId: data!.outputs.workerPrincipalId
+    workerIdentityId: data!.outputs.workerIdentityId
   }
 }
 

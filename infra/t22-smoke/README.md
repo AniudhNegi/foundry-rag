@@ -128,8 +128,10 @@ and don't use an expiry tag as a guaranteed cutoff.
 The manual **Independent T22 teardown** workflow has a rehearsal mode using
 local provider fixtures and a live mode using GitHub OIDC federation. Live mode
 requires an existing authorized identity in repository variables
-`T22_TEARDOWN_TENANT_ID` and `T22_TEARDOWN_CLIENT_ID`. That identity must trust
-`repo:AniudhNegi/foundry-rag:ref:refs/heads/main` with audience
+`T22_TEARDOWN_TENANT_ID` and `T22_TEARDOWN_CLIENT_ID`. Use the effective subject returned by
+`gh api repos/AniudhNegi/foundry-rag/actions/oidc/customization/sub`.
+This repository uses the immutable subject
+`repo:AniudhNegi@69972736/foundry-rag@1499772511:ref:refs/heads/main` with audience
 `api://AzureADTokenExchange`. Its effective resource-group permissions must
 include reading the reviewed resource types and deleting their pinned parents and deployment stack. Child resources removed with a pinned parent need read permission.
 Identity creation and Azure role grants follow the owner-approved continuation scope.
@@ -161,3 +163,10 @@ Run the same rehearsal locally with
 A green rehearsal proves cleanup logic. Live readiness additionally requires
 successful federation, effective permission checks and an armed GitHub run with
 the actual reviewed inventory. The rehearsal makes no Azure requests.
+
+
+The live empty-stack proof succeeded on 2026-12-18 IST in
+[GitHub run 50149046391](https://github.com/AniudhNegi/foundry-rag/actions/runs/50149046391).
+The runner authenticated, published arming evidence, deleted the tagged empty
+stack and verified absence. No billable resources were in that proof.
+The fixture runtime and browser upload still need their own acceptance evidence.
