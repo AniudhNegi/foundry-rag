@@ -1,7 +1,8 @@
-"""Run an end-to-end synthetic smoke test, with no cloud adapters or real data."""
+"""Build the synthetic smoke fixture; the default CLI stays offline."""
 
 import argparse
 import json
+import math
 from dataclasses import replace
 
 from .answering import answer, preview
@@ -42,7 +43,8 @@ class DemoPublication:
 class DemoSession:
     """An immutable synthetic corpus for the local development entry points."""
 
-    def __init__(self):
+    def __init__(self, *, models=None):
+        self._models = models
         source = SourceVersion("demo", "synthetic-pdf", "v1", "public-fixture", Modality.PDF)
         extract = [
             PdfBlock(62, "Other evidence", "Document C | 0.81", "Document | Score"),
@@ -51,23 +53,41 @@ class DemoSession:
         chunks = tuple(pdf_chunks(source, extract, limit=200, extractor_version="fixture",
                                   chunker_version="v1"))
         index, publication = DemoIndex(), DemoPublication()
+        dimensions = models.config.dimensions if models is not None else 2
+        version = models.config.embedding_deployment if models is not None else "synthetic-v1"
+        embed = models.embed if models is not None else lambda texts: [(0.1, 0.2) for _ in texts]
         publish(
-            source, chunks, dimensions=2, embedding_version="synthetic-v1", batch_size=1,
-            embed=lambda texts: [(0.1, 0.2) for _ in texts], index=index,
-            publication=publication, expected_revision=None,
+            source, chunks, dimensions=dimensions, embedding_version=version, batch_size=2,
+            embed=embed, index=index, publication=publication, expected_revision=None,
         )
         self._active = publication.active
         self._chunks = {key: row.chunk for key, row in index.rows.items()}
         self._selected = tuple(self._chunks.values())
+        self._rows = tuple(index.rows.values())
 
     def _scope(self):
         return Scope("demo", (self._active,))
 
+    def _dense(self, question):
+        if self._models is None:
+            return tuple(reversed(self._selected))
+        vector, = self._models.embed([question])
+        magnitude = math.hypot(*vector)
+
+        def score(row):
+            row_magnitude = math.hypot(*row.embedding)
+            if magnitude == 0 or row_magnitude == 0:
+                return 0.0
+            return sum((a / magnitude) * (b / row_magnitude)
+                       for a, b in zip(vector, row.embedding))
+
+        return tuple(row.chunk for row in sorted(self._rows, key=lambda row: (-score(row), row.chunk.key)))
+
     def query(self, question):
-        # Search results, embeddings and pair scores use only deterministic fixtures.
+        # Keyword ordering and reranker scores are fixtures, not Azure Search.
         ranked = hybrid_retrieve(
             question, authorize=self._scope, bm25=lambda *args: self._selected,
-            dense=lambda *args: reversed(self._selected),
+            dense=lambda query, *_: self._dense(query),
         )
         ordered = rerank(
             question, ranked.evidence, config=RerankConfig("synthetic-v1"), authorize=self._scope,
@@ -86,7 +106,7 @@ class DemoSession:
             ][:1]
 
         return answer(question, (item.chunk for item in ordered), authorize=self._scope,
-                      choose_quotes=quotes)
+                      choose_quotes=self._models.choose_quotes if self._models is not None else quotes)
 
     def resolve(self, evidence_id, *, revoked=False):
         return preview(
