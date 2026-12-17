@@ -35,3 +35,54 @@ version ID and ETag are accepted. The caller must have a leased staged source,
 use an identity scoped to the derived container, and persist the locator in
 the authorization-controlled publication catalog. The download path still
 requires matching citation authorization and the exact stored version.
+
+## T15 upload and discovery
+
+Install the pinned packages in `requirements-ingestion.txt` and `requirements-entra.txt`.
+Set `FOUNDRY_INPUT_ENROLLMENTS` on both the protected API and the ingestion worker
+to a JSON array of objects with `tenant`, `collection`, `policy` and `prefix`.
+Each registered collection owns one distinct directory prefix in the configured
+account's private `inputs` container. Prefixes end with a slash. Existing files
+under those prefixes use the same policy as newly uploaded files. Inventory
+does not infer permissions for other paths.
+
+A trusted administrator creates an uploader grant in the Cosmos `sources` container.
+Its fields match the reader grant in [the protected host contract](ACCESS_POLICY.md#protected-api-host),
+with `digest("uploader", tenant, collection, subject)` for both keys. Upload
+requires the delegated `Sources.Write` scope and this grant for the enrolled policy.
+The API identity uses a user delegation key and input-container data access.
+The offline Bicep template includes the account-level Blob Delegator role and
+optional exact browser origins in `settings.uploadOrigins`.
+
+1. Send `POST /v1/collections/{collection}/uploads` with the user's access
+   token and the JSON body `{"extension":"pdf"}`.
+2. Send the file bytes directly to the returned URL with its PUT method and
+   returned headers. The HTTPS signature expires in 15 minutes and permits
+   creation at the one generated blob name. Keep the URL out of logs.
+   This flow uses a single Put Blob request; resumable block uploads are a separate capability.
+3. Keep the returned source ID to poll the existing status route under a reader
+   grant. Its record becomes visible when the worker registers the committed blob.
+
+The orchestrator identity needs input-container read, queue receive and Cosmos
+write access. Set `AZURE_CLIENT_ID`, the Container Apps identity environment,
+`FOUNDRY_BLOB_ENDPOINT`, `FOUNDRY_COSMOS_ENDPOINT`,
+`FOUNDRY_INPUT_ENROLLMENTS`, and `FOUNDRY_PIPELINE_VERSION`.
+Run `python -m foundry_rag.ingestion_worker inventory` for initial or repeat discovery.
+Run `python -m foundry_rag.ingestion_worker consume` with
+`FOUNDRY_SERVICEBUS_NAMESPACE` for the Event Grid-backed `blob-ingest` queue.
+Use `PYTHONPATH=src` from a checkout. Both paths require Blob versioning.
+
+An event's subject, account, container, name, and ETag identify the committed
+version. A later replacement cannot silently change the job's input.
+Cosmos create and conflict verification converge on one job per tenant,
+source, Blob version and pipeline version. The source row can be created first;
+redelivery repairs an interrupted job write and acknowledgement follows persistence.
+The job contains references only and overrides container expiry to preserve
+deduplication on later inventory. Retiring these records requires coordinating
+source retention and replay eligibility. Delete notifications are preserved in
+the dead-letter queue for T25.
+
+Local acceptance uses Azurite 3.38.0 over loopback HTTPS with versioning,
+signed synthetic API tokens, and local Cosmos and queue fixtures. With
+`azurite-blob` and `openssl` on PATH, run
+`PYTHONPATH=src python -m unittest discover -s tests -p test_blob_ingress.py -v`.

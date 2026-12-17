@@ -46,6 +46,13 @@ class CosmosSourceAccess:
             return binding
         return None
 
+    def can_upload(self, principal, collection, policy):
+        grant = self._read(digest("uploader", principal.tenant_id, collection, principal.object_id))
+        return bool(grant and grant.get("tenant") == principal.tenant_id and grant.get("collection") == collection
+                    and grant.get("subject") == principal.object_id and isinstance(grant.get("policies"), list)
+                    and all(isinstance(value, str) and value.strip() for value in grant["policies"])
+                    and policy in grant["policies"])
+
     def status(self, principal, collection, source):
         row = self._authorized(principal, collection, source)
         return row["status"] if row else None

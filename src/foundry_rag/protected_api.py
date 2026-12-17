@@ -27,9 +27,19 @@ def from_settings(settings):
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dimensions),
                            token("https://ai.azure.com"))
     blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived"}), token("https://storage.azure.com/"))
-    return document_app(tokens, allowed=access.allowed, load_status=access.status,
+    reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,
                         search=search, blob=blob, models=models)
+
+    if "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
+        return reader
+    from .blob_ingress import enrollments, upload_routes
+    from .ingestion_worker import blob_service
+
+    writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
+                                settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
+    return upload_routes(reader, writers, access, blob_service(settings),
+                         enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
 
 
 if __name__ == "__main__":

@@ -31,6 +31,15 @@ resource blob 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {
   name: 'default'
   properties: {
     isVersioningEnabled: true
+    cors: {
+      corsRules: [for origin in (settings.?uploadOrigins ?? []): {
+        allowedOrigins: [origin]
+        allowedMethods: ['PUT', 'OPTIONS']
+        allowedHeaders: ['content-type', 'if-none-match', 'x-ms-blob-type', 'x-ms-version']
+        exposedHeaders: ['etag', 'x-ms-version-id']
+        maxAgeInSeconds: 300
+      }]
+    }
     deleteRetentionPolicy: { enabled: true, days: settings.softDeleteDays }
   }
 }
@@ -174,6 +183,16 @@ resource events 'Microsoft.EventGrid/systemTopics/eventSubscriptions@2022-06-15'
   dependsOn: [gridSender, gridDeadLetter, busNetwork]
 }
 
+resource uploadDelegator 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: storage
+  name: guid(storage.id, settings.principals.api, 'blob-delegator')
+  properties: {
+    principalId: settings.principals.api
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'db58b8e5-c6ad-4a2a-8342-4190687cbf4a')
+  }
+}
+
 module dataRoles './workload-roles.bicep' = {
   name: 'foundry-blob-workload-roles'
   params: {
@@ -181,6 +200,7 @@ module dataRoles './workload-roles.bicep' = {
     bindings: [
       { container: inputName, principalId: settings.principals.api, roleId: blobWriter }
       { container: inputName, principalId: settings.principals.processor, roleId: blobReader }
+      { container: inputName, principalId: settings.principals.orchestrator, roleId: blobReader }
       { container: snapshotName, principalId: settings.principals.githubWorker, roleId: blobWriter }
       { container: snapshotName, principalId: settings.principals.processor, roleId: blobReader }
       { container: derivedName, principalId: settings.principals.processor, roleId: blobWriter }

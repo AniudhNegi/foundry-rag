@@ -26,7 +26,9 @@ jobs:
         with:
           python-version: '3.12'
       - name: Install pinned test dependencies
-        run: python -m pip install -r requirements-browser.txt -r requirements-entra.txt
+        run: python -m pip install -r requirements-browser.txt -r requirements-entra.txt -r requirements-ingestion.txt
+      - name: Install loopback Blob emulator
+        run: npm install --global azurite@3.38.0
       - name: Formatting, syntax, build validation and unit tests
         env:
           PYTHONPATH: src
