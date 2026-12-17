@@ -19,3 +19,17 @@ Deny access on the authoritative policy change, invalidate scoped caches, and re
 ## Acceptance
 
 The same sealed-card query must answer with restricted evidence for the supervisor and exclude that evidence from retrieval, model context and preview for the field user. Validate the paired fixture against its source ACL without publishing the question or answer. Runtime acceptance also covers unknown membership, cross-tenant lookups, revoked preview, and stale indexes. The fixture check does not verify a deployed access-control system.
+
+## Offline API authentication slice
+
+`foundry_rag.entra_api.status_app` is a mountable read-only WSGI entry point.
+It validates single-tenant Entra v2 delegated access tokens (signature, issuer,
+API audience, expiration, not-before, approved client, and required scope).
+The entitlement callback must resolve the authenticated subject against a
+server-owned, fresh policy. Client headers and token group claims do not grant
+access. Unknown and unauthorized sources look the same, and authorization is
+checked again after loading status. Synthetic RSA-signed fixtures cover the
+boundary; production identity registration and live collection enrollment have
+not been done. No Azure service is needed for these tests.
+
+[Microsoft guidance on token claims](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation)
