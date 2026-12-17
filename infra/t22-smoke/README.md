@@ -170,3 +170,24 @@ The live empty-stack proof succeeded on 2026-12-18 IST in
 The runner authenticated, published arming evidence, deleted the tagged empty
 stack and verified absence. No billable resources were in that proof.
 The fixture runtime and browser upload still need their own acceptance evidence.
+
+## Temporary operator console relay
+
+When the Mac cannot configure a VPN unattended, the synthetic localhost test
+can use the existing worker's authenticated Container Apps console connection.
+Run the loopback module with the installed Azure CLI 2.94.1 Python interpreter,
+`PYTHONPATH=src`, `--api-host` and `--console-worker fdrt22-{runId}-worker`.
+This option requires the operator's existing Azure console access and the
+same test subscription. The remote Python process uses standard HTTPS to the
+API within its own environment, including certificate verification. The API's
+delegated Entra authorization stays active on every request.
+
+The temporary relay requires no additional deployed service or published
+image. It disables remote terminal echo and waits for readiness before
+forwarding any delegated credential. It accepts only the synthetic test
+collection at localhost. Credentials remain in memory and failures expose a
+redacted response. The CLI console transport is an internal SDK dependency
+verified against the installed version. Local fixtures cover framing and
+credential readiness. An actual worker console connection must be verified
+during the bounded synthetic run. This option is for operator acceptance.
+Production browser access still requires its own deployed design.

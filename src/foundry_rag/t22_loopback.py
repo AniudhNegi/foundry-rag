@@ -150,10 +150,17 @@ def main():
     parser.add_argument("--audience", required=True)
     parser.add_argument("--api-host")
     parser.add_argument("--api-ip")
+    parser.add_argument("--console-worker")
     args = parser.parse_args()
-    if bool(args.api_host) != bool(args.api_ip):
-        parser.error("--api-host and --api-ip must be provided together")
-    if args.api_host:
+    if args.console_worker:
+        if not args.api_host or args.api_ip:
+            parser.error("--console-worker requires --api-host")
+        from .t22_console import ConsoleConnection
+        ConsoleConnection(args.api_host, args.console_worker).close()
+        connect = lambda: ConsoleConnection(args.api_host, args.console_worker)
+    elif args.api_host or args.api_ip:
+        if not args.api_host or not args.api_ip:
+            parser.error("--api-host and --api-ip must be provided together")
         PrivateConnection(args.api_host, args.api_ip).close()
         connect = lambda: PrivateConnection(args.api_host, args.api_ip)
     else:
