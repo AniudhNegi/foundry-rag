@@ -14,6 +14,9 @@ param entraApiClientId string
 @minLength(36)
 @maxLength(36)
 param entraBrowserClientId string
+@minLength(36)
+@maxLength(36)
+param seedSubjectId string
 module data './private-data.bicep' = if (deployApproved) {
   name: 'fdrt22-data-${runId}'
   params: {
@@ -54,5 +57,6 @@ module runtime './private-runtime.bicep' = if (deployApproved) {
     foundryName: foundryName
     entraApiClientId: entraApiClientId
     entraBrowserClientId: entraBrowserClientId
+    seedSubjectId: seedSubjectId
   }
 }

@@ -72,7 +72,13 @@ separate managed identities. Inference access is scoped to the existing
 Foundry resource, and the environment uses Azure Monitor for logs. No shared
 credentials, new registry or Azure billing changes are included.
 
+The fixture bootstrap is a manually started job, capped at 120 seconds
+with no automatic retry. It is restricted to this run's Search and Cosmos
+endpoints. It creates the synthetic index and the reader/uploader records
+for one approved test user's object ID. Retries verify matching state
+without overwriting a conflicting index or grant. It does not upload any
+document or grant tenant-wide access.
+
 Still required: a private way to reach the API from the test browser, the
-test Entra app IDs and grants, Search index and Cosmos fixture bootstrap, and
-a verified teardown mechanism. This template does not establish any of those
-or complete T22 live acceptance.
+test Entra registrations and delegated consent, a generated PDF upload,
+and a verified teardown mechanism. Nothing has run in Azure.

@@ -16,6 +16,7 @@ param serviceBusName string
 param foundryName string
 param entraApiClientId string
 param entraBrowserClientId string
+param seedSubjectId string
 
 var prefix = 'fdrt22-${runId}'
 var region = 'uksouth'
@@ -136,4 +137,40 @@ resource worker 'Microsoft.App/containerApps@2025-01-01' = {
     }
   }
   dependsOn: [inference]
+}
+
+// Explicit manual start is required. It never runs as part of deployment.
+resource bootstrap 'Microsoft.App/jobs@2025-01-01' = {
+  name: '${prefix}-bootstrap'
+  location: region
+  tags: tags
+  identity: {
+    type: 'UserAssigned'
+    userAssignedIdentities: { '${workerIdentityId}': {} }
+  }
+  properties: {
+    environmentId: appsEnv.id
+    workloadProfileName: 'Consumption'
+    configuration: {
+      triggerType: 'Manual'
+      replicaTimeout: 120
+      replicaRetryLimit: 0
+      manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
+    }
+    template: {
+      containers: [{
+        name: 'synthetic-bootstrap'
+        image: image
+        command: ['python', '-c']
+        args: [loadTextContent('./seed-synthetic.py'), '--execute']
+        resources: { cpu: json('0.25'), memory: '0.5Gi' }
+        env: concat(sharedSettings, [
+          { name: 'AZURE_CLIENT_ID', value: workerClientId }
+          { name: 'SMOKE_RUN_ID', value: runId }
+          { name: 'SMOKE_SUBJECT_ID', value: seedSubjectId }
+          { name: 'ENTRA_TENANT_ID', value: tenant }
+        ])
+      }]
+    }
+  }
 }
