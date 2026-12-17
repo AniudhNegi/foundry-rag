@@ -1,4 +1,4 @@
-"""Serve the synthetic browser on localhost and relay only T22 API routes over VPN."""
+"""Serve the synthetic browser on localhost and relay authorized synthetic T22 API routes."""
 
 import argparse
 import http.client

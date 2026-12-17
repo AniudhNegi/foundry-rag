@@ -191,3 +191,11 @@ verified against the installed version. Local fixtures cover framing and
 credential readiness. An actual worker console connection must be verified
 during the bounded synthetic run. This option is for operator acceptance.
 Production browser access still requires its own deployed design.
+
+
+The temporary API emits one redacted W3C span per request and returns its
+traceparent header. Console records contain stage, opaque route digest,
+duration and outcome. Acceptance can inspect them through the authorized
+Container Apps console log stream. The request body, access token and response
+text are excluded from these records. Persistent export and cross-service
+propagation still belong to monitoring tasks.
