@@ -3,10 +3,11 @@
 from argparse import ArgumentParser
 from hashlib import sha256
 from html import escape
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 import json
 import re
+from threading import RLock
 
 from .answering import answer, preview
 from .chunking import pdf_chunks
@@ -191,7 +192,12 @@ select("ask").addEventListener("submit", async (event) => {
 
 
 def handler_for(session):
+    guard = RLock()
+
     class Handler(BaseHTTPRequestHandler):
+        def setup(self):
+            super().setup()
+            self.connection.settimeout(20)
         def log_message(self, *args):
             pass
 
@@ -220,11 +226,17 @@ def handler_for(session):
             if self.path == "/":
                 return self._send(200, _HOME)
             if self.path == "/source-state":
-                return self._json(200, session.status())
+                with guard:
+                    status = session.status()
+                return self._json(200, status)
             if self.path == "/app.js":
                 return self._send(200, _SCRIPT, "text/javascript")
             match = _CITE.fullmatch(self.path)
-            if match and (result := session.open_citation(*match.groups())) is not None:
+            if match:
+                with guard:
+                    result = session.open_citation(*match.groups())
+                if result is None:
+                    return self._send(404, "Page or citation unavailable.", "text/plain")
                 page, content = result
                 return self._send(200, html_page(f"PDF page {page}", f'<main><a href="/">Back</a>'
                                   f'<h1>Page {page}</h1><p>Document version: {match[1]}</p>'
@@ -247,18 +259,21 @@ def handler_for(session):
             length = int(lengths[0])
             if not 0 < length <= max_size:
                 return self._json(413, {"error": "The request exceeds the local size limit."})
-            self.connection.settimeout(20)
             try:
                 payload = self.rfile.read(length)
                 if len(payload) != length:
                     return self._json(400, {"error": "Upload was incomplete."})
                 if self.path == "/sources":
-                    return self._json(201, session.upload(payload))
+                    with guard:
+                        uploaded = session.upload(payload)
+                    return self._json(201, uploaded)
                 obj = json.loads(payload)
                 question = obj.get("question") if isinstance(obj, dict) else None
                 if not isinstance(question, str) or not 0 < len(question.strip()) <= 1000:
                     return self._json(400, {"error": "Enter a question up to 1,000 characters."})
-                return self._json(200, session.ask(question.strip()))
+                with guard:
+                    answer_payload = session.ask(question.strip())
+                return self._json(200, answer_payload)
             except ValueError as error:
                 # PDF parser internals or user bytes must never be exposed by the HTTP handler.
                 message = str(error)
@@ -277,7 +292,7 @@ def main():
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8004)
     opts = parser.parse_args()
-    with HTTPServer(("127.0.0.1", opts.port), handler_for(PdfSession())) as server:
+    with ThreadingHTTPServer(("127.0.0.1", opts.port), handler_for(PdfSession())) as server:
         print(f"Local PDF demo: http://127.0.0.1:{server.server_port}", flush=True)
         server.serve_forever()
 

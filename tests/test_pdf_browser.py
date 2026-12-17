@@ -1,9 +1,10 @@
 from hashlib import sha256
 from http.client import HTTPConnection
-from http.server import HTTPServer
+from http.server import ThreadingHTTPServer
 from threading import Thread
 from unittest import TestCase
 import json
+from socket import create_connection
 
 from foundry_rag.pdf_browser import MAX_UPLOAD, PdfSession, handler_for
 from pdf_browser_fixture import make_pdf
@@ -11,7 +12,7 @@ from pdf_browser_fixture import make_pdf
 
 class PdfBrowserTest(TestCase):
     def setUp(self):
-        self.server = HTTPServer(("127.0.0.1", 0), handler_for(PdfSession()))
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), handler_for(PdfSession()))
         self.address = f"http://127.0.0.1:{self.server.server_port}"
         self.thread = Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -64,6 +65,12 @@ class PdfBrowserTest(TestCase):
         self.assertNotEqual(new_version, version)
         self.assertEqual(self.request("GET", response["citation"])[0], 404)
         self.assertIn("91 crates", self.ask("What is the Atlas cargo limit?")["answer"])
+
+    def test_idle_browser_connection_does_not_block_requests(self):
+        with create_connection(("127.0.0.1", self.server.server_port), timeout=2):
+            status, body, _ = self.request("GET", "/source-state")
+            self.assertEqual(status, 200)
+            self.assertEqual(json.loads(body), {"state": "Empty"})
 
     def test_cross_origin_invalid_host_and_bad_pdf(self):
         self.assertEqual(self.request("POST", "/sources", body=b"no", content_type="application/pdf",
