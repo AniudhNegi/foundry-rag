@@ -77,13 +77,13 @@ def app(tenant, client, audience, connect=None):
               "/assets/foundry-flow.js": (flow, "text/javascript; charset=utf-8")}
 
     def serve(env, start_response):
-        if (env.get("HTTP_HOST") != _HOST
-                or env.get("HTTP_ORIGIN") not in (None, "http://" + _HOST)
-                or env.get("HTTP_SEC_FETCH_SITE") == "cross-site" and env.get("PATH_INFO") != "/auth/callback"):
+        if env.get("HTTP_HOST") != _HOST or env.get("HTTP_ORIGIN") not in (None, "http://" + _HOST):
             return reply(start_response, "403 Forbidden", b'{"error":"invalid test origin"}')
         path, method = env.get("PATH_INFO", ""), env.get("REQUEST_METHOD")
         if path in routes and method == "GET":
             return reply(start_response, "200 OK", *routes[path])
+        if env.get("HTTP_SEC_FETCH_SITE") == "cross-site":
+            return reply(start_response, "403 Forbidden", b'{"error":"invalid test origin"}')
         if env.get("QUERY_STRING") or not (
             method == "GET" and _READ.fullmatch(path) or method == "POST" and
                 (path == _UPLOAD or _ASK.fullmatch(path))

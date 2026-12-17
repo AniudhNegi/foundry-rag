@@ -27,6 +27,9 @@ class LoopbackTests(unittest.TestCase):
         response = Mock()
         page = b"".join(app(TENANT, CLIENT, API)(
             {**TEST_ENV, "PATH_INFO": "/auth/callback", "HTTP_SEC_FETCH_SITE": "cross-site"}, response))
+        root = app(TENANT, CLIENT, API)(
+            {**TEST_ENV, "PATH_INFO": "/", "HTTP_SEC_FETCH_SITE": "cross-site"}, response)
+        self.assertEqual(root, [page])
         self.assertIn(b"Sign in to Entra", page)
         self.assertNotIn(b'input type="password"', page)
         self.assertIn(b"/assets/t22-signin.js", page)
@@ -50,6 +53,7 @@ class LoopbackTests(unittest.TestCase):
         for extra, expected in [
             ({"HTTP_HOST": "untrusted.example"}, "403"),
             ({"HTTP_ORIGIN": "https://untrusted.example"}, "403"),
+            ({"HTTP_SEC_FETCH_SITE": "cross-site"}, "403"),
             ({"PATH_INFO": SOURCE.replace("synthetic-t22", "other") + "/status"}, "404"),
             ({"QUERY_STRING": "forward=https://untrusted.example"}, "404"),
             ({"HTTP_AUTHORIZATION": ""}, "401"),
