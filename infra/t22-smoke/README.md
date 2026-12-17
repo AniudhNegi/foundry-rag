@@ -82,3 +82,22 @@ document or grant tenant-wide access.
 Still required: a private way to reach the API from the test browser, the
 test Entra registrations and delegated consent, a generated PDF upload,
 and a verified teardown mechanism. Nothing has run in Azure.
+
+## Optional private browser route (not deployed)
+
+Both `deployApproved` and `deployVpnApproved` default to false. The extra
+gate authorizes only a certificate-authenticated IKEv2 point-to-site VPN
+for the disposable VNet. Its public address accepts VPN connections; it
+does not serve the API. The Container Apps environment stays internal.
+With the VPN option, app ingress is enabled for clients that reach the
+environment's private VNet address, with HTTPS and Entra checks still on.
+
+Before provisioning, confirm no client address overlap and reserve time
+for gateway creation and deletion. Install the one-off client certificate
+on the Mac, connect the native IKEv2 client, and use the returned internal
+IP and API hostname for private DNS/TLS. Only the public root certificate
+belongs in deployment parameters; client and root private keys never go
+to GitHub or Azure. Verify that the API is unreachable off VPN, then on
+VPN verify HTTPS, anonymous denial, and an allowed synthetic request. Keep
+Storage, Cosmos, Search, and worker off the public internet. Delete the
+gateway and its public address with the rest of the disposable stack.

@@ -2,6 +2,7 @@ targetScope = 'resourceGroup'
 
 param runId string
 param expiresUtc string
+param includeGatewaySubnet bool = false
 var region = 'uksouth'
 var prefix = 'fdrt22-${runId}'
 var tags = { purpose: 'foundry-rag-synthetic-t22', smokeRun: runId, expiresUtc: expiresUtc }
@@ -31,7 +32,7 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
   tags: tags
   properties: {
     addressSpace: { addressPrefixes: ['10.53.0.0/24'] }
-    subnets: [
+    subnets: concat([
       {
         name: appSubnet
         properties: {
@@ -48,7 +49,12 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
         name: endpointSubnet
         properties: { addressPrefix: '10.53.0.64/26', privateEndpointNetworkPolicies: 'Disabled' }
       }
-    ]
+    ], includeGatewaySubnet ? [
+      {
+        name: 'GatewaySubnet'
+        properties: { addressPrefix: '10.53.0.128/27' }
+      }
+    ] : [])
   }
 }
 resource search 'Microsoft.Search/searchServices@2023-11-01' = {

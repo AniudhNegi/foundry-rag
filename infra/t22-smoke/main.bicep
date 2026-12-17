@@ -2,6 +2,10 @@ targetScope = 'resourceGroup'
 
 @description('Default-off gate for one explicitly approved synthetic run.')
 param deployApproved bool = false
+@description('Enable private Mac browser access only after separate VPN cost approval.')
+param deployVpnApproved bool = false
+@description('Base64 DER public root certificate. Never pass a private key.')
+param vpnRootCertificate string = ''
 @minLength(6)
 @maxLength(12)
 param runId string
@@ -22,6 +26,7 @@ module data './private-data.bicep' = if (deployApproved) {
   params: {
     runId: runId
     expiresUtc: expiresUtc
+    includeGatewaySubnet: deployVpnApproved
   }
 }
 
@@ -58,5 +63,16 @@ module runtime './private-runtime.bicep' = if (deployApproved) {
     entraApiClientId: entraApiClientId
     entraBrowserClientId: entraBrowserClientId
     seedSubjectId: seedSubjectId
+    allowVnetBrowser: deployVpnApproved
+  }
+}
+
+module browserVpn './private-browser-vpn.bicep' = if (deployApproved && deployVpnApproved) {
+  name: 'fdrt22-vpn-${runId}'
+  params: {
+    runId: runId
+    expiresUtc: expiresUtc
+    networkName: data!.outputs.networkName
+    rootCertificate: vpnRootCertificate
   }
 }

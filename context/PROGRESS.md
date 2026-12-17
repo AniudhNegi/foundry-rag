@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T22 synthetic fixture bootstrap, offline).** A manual, bounded job creates the synthetic index and two exact-subject access records without overwriting conflicts. Mocked provider tests verify retry and scope denial; the template compiled offline. Next: private browser reachability, Entra test sign-in and teardown. No Azure deployment.
+**Current handoff (T22 private browser VPN preflight, offline).** A separately gated, optional certificate-based VPN is prepared for the Mac; the Container Apps environment stays internal. Both gates stay off by default. No deployment. Pending VPN approval, private client connection, delegated sign-in, synthetic upload and verified teardown.
+
+**Earlier handoff (T22 synthetic fixture bootstrap, offline).** A manual, bounded job creates the synthetic index and two exact-subject access records without overwriting conflicts. Mocked provider tests verify retry and scope denial; the template compiled offline. Next: private browser reachability, Entra test sign-in and teardown. No Azure deployment.
 
 **Earlier handoff (T22 private runtime, offline).** A default-off Container Apps module pins the verified synthetic GHCR image and connects a private API and no-ingress worker to the test data and queue. Compile and local checks cover the image, network, and identity boundaries. Next: private browser reachability, Entra test sign-in, fixture bootstrap and teardown. No Azure deployment.
 

@@ -17,6 +17,7 @@ param foundryName string
 param entraApiClientId string
 param entraBrowserClientId string
 param seedSubjectId string
+param allowVnetBrowser bool = false
 
 var prefix = 'fdrt22-${runId}'
 var region = 'uksouth'
@@ -80,7 +81,9 @@ resource api 'Microsoft.App/containerApps@2025-01-01' = {
     configuration: {
       activeRevisionsMode: 'Single'
       ingress: {
-        external: false
+        // The managed environment remains internal. This only expands ingress
+        // from this environment to clients that can reach its private VNet IP.
+        external: allowVnetBrowser
         allowInsecure: false
         targetPort: 8000
         transport: 'http'
@@ -174,3 +177,6 @@ resource bootstrap 'Microsoft.App/jobs@2025-01-01' = {
     }
   }
 }
+
+output apiHost string = api.properties.configuration!.ingress!.fqdn!
+output internalEnvironmentIp string = appsEnv.properties.staticIp!
