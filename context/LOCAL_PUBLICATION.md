@@ -35,3 +35,11 @@ a matching version-pinned preview. The integrated test uses the production
 adapters with simulated transports; it exercises the whole page-63 path, partial
 index failure, unauthorized citation lookup and revocation during a preview read.
 The browser upload route and the live Azure run remain separate.
+
+The opt-in `foundry_rag.azure_smoke --execute --run-id <disposable-suffix>`
+command uses fixed synthetic content and hard-bound Search, Blob and Cosmos
+test names. It provisions no Azure resources. Run it only from the preapproved
+private test job; it writes a fixture and index there, reads it back through
+the reader adapters, and verifies that the reader receives HTTP 403 for a
+non-creating Search write probe. This command does not by itself verify live
+telemetry or execute a deployment or cleanup.

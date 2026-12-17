@@ -23,8 +23,11 @@ def _read_token(request):
     return json.loads(raw)["access_token"]
 
 
-def container_apps_token_provider(settings, *, read_token=_read_token):
-    """Get an Entra token from the platform-provided local identity endpoint."""
+def container_apps_token_provider(settings, *, read_token=_read_token, resource="https://ai.azure.com"):
+    """Get an allowlisted service token from the local platform identity endpoint."""
+    if resource not in ("https://ai.azure.com", "https://search.azure.com",
+                        "https://storage.azure.com/", "https://cosmos.azure.com"):
+        raise ValueError("unexpected managed identity audience")
     endpoint = settings.get("IDENTITY_ENDPOINT", "")
     header = settings.get("IDENTITY_HEADER", "")
     client = settings.get("AZURE_CLIENT_ID", "")
@@ -46,7 +49,7 @@ def container_apps_token_provider(settings, *, read_token=_read_token):
             or any(ord(char) < 33 or ord(char) == 127 for char in header)
             or not _CLIENT_ID.fullmatch(client)):
         raise ValueError("Container Apps identity header or managed identity client ID is invalid")
-    params = urlencode({"resource": "https://ai.azure.com", "api-version": "2019-08-01",
+    params = urlencode({"resource": resource, "api-version": "2019-08-01",
                         "client_id": client})
 
     def get_token():
