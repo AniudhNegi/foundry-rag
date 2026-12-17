@@ -23,7 +23,8 @@ for (const id of ["read", "collection", "source"]) {
 }
 
 async function request(path, tokenId, body, contentType = "application/json") {
-    const token = el(tokenId).value.trim();
+    const token = (typeof window !== "undefined" && window.foundryGetAccessToken)
+        ? window.foundryGetAccessToken() : el(tokenId).value.trim();
     if (!token) throw new Error("Enter the " + tokenId + " token.");
     const headers = {Authorization: "Bearer " + token};
     if (body !== undefined) headers["Content-Type"] = contentType;

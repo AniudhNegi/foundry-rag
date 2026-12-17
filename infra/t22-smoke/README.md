@@ -101,3 +101,24 @@ to GitHub or Azure. Verify that the API is unreachable off VPN, then on
 VPN verify HTTPS, anonymous denial, and an allowed synthetic request. Keep
 Storage, Cosmos, Search, and worker off the public internet. Delete the
 gateway and its public address with the rest of the disposable stack.
+
+## Local sign-in and cleanup guard
+
+Run `python -m foundry_rag.t22_loopback --tenant … --client … --audience …`
+with the temporary Entra IDs and open `http://localhost:8765`. To test the
+private API through the approved VPN add `--api-host … --api-ip …` from the
+deployment outputs. The loopback origin uses authorization-code PKCE with
+a short-lived, one-use state. The browser retains the returned access token
+only in memory. The relay verifies TLS against the Container Apps hostname
+and forwards only the synthetic collection routes to the specified private
+IP. Without the two endpoint arguments, sign-in can be checked without Azure
+compute; document routes cannot reach Azure.
+
+The deadline guard derives teardown at +2h45m and a hard deadline at +4h
+from the same UTC start, and rejects an absent or late cleanup wake. Its
+cleanup command is unavailable unless the tagged stack and managed IDs
+match the reviewed inventory. It generates a command; it does not start
+or delete a deployment. Before a paid run, confirm an independently
+scheduled authenticated cleanup path can actually run, including if the
+Mac goes offline. Begin deletion at the earlier boundary, verify absence,
+and don't use an expiry tag as a guaranteed cutoff.
