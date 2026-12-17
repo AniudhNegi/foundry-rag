@@ -13,6 +13,7 @@ These choices specify the intended system. Implementation and deployment status 
 | Local development and private benchmark storage; public implementation repository | The supplied workbook, media and evaluation records require explicit handling before a public commit. |
 | Temporary operator console relay for the bounded synthetic T22 test | The Mac cannot configure VPN unattended. Existing Azure console access transports requests from the worker's private environment. HTTPS verification and delegated API checks remain active. This test route uses the approved image and creates no extra service. |
 | Redacted API request spans during T22 acceptance | Record trace IDs, hashed route identity, duration and outcome so acceptance requests can be located in console logs. Persistent monitoring and distributed propagation remain later tasks. |
+| Service Bus selects the disposable private-services subnet and trusted Event Grid service | Azure rejects Enabled/Deny with no network rules. Configure the subnet service endpoint and one explicit rule, while worker traffic uses Private Link. General public clients stay denied. |
 
 ## Open decisions
 

@@ -20,7 +20,10 @@ module; it does not accept externally supplied resources.
 - Only BlobCreated events under `inputs` reach the queue. Event Grid sends
   using its managed identity, and the worker receives using its own
   identity. Service Bus denies general public traffic and local auth; the
-  trusted Microsoft services exception permits Event Grid. The worker uses
+  trusted Microsoft services exception permits Event Grid. One explicit
+  network rule selects the disposable private-services subnet with its
+  Microsoft.ServiceBus service endpoint. This satisfies Azure's nonempty
+  selected-network requirement. Worker DNS resolves the Private Link endpoint. The worker uses
   Private Link and private DNS.
 
 Offline validation checks the compiled default-off gates, network policies

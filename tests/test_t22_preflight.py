@@ -128,3 +128,28 @@ class DeadlineTests(unittest.TestCase):
         command = r.cleanup_command(stack, [resource], when)
         self.assertIn("deleteResources", command)
         self.assertNotIn("--no-wait", command)
+
+
+class NetworkContractTests(unittest.TestCase):
+    def test_enabled_deny_namespace_has_an_explicit_selected_network(self):
+        import json
+        import shutil
+        import subprocess
+        binary = shutil.which("bicep") or str(Path.home() / ".azure/bin/bicep")
+        if not Path(binary).is_file():
+            self.skipTest("offline Bicep compiler unavailable")
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "compiled.json"
+            root = Path(__file__).resolve().parents[1]
+            subprocess.run([binary, "build", str(root / "infra/t22-smoke/main.bicep"),
+                            "--outfile", str(output)], check=True, capture_output=True)
+            template = json.loads(output.read_text())
+        def resources(node):
+            for resource in node.get("resources", []):
+                yield resource
+                yield from resources(resource.get("properties", {}).get("template", {}))
+        all_resources = list(resources(template))
+        rules, = [r["properties"] for r in all_resources if r["type"] == "Microsoft.ServiceBus/namespaces/networkRuleSets"]
+        if rules["publicNetworkAccess"] == "Enabled" and rules["defaultAction"] == "Deny":
+            self.assertTrue(rules["ipRules"] or rules["virtualNetworkRules"],
+                            "Service Bus rejects empty selected-network rules")

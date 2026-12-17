@@ -37,7 +37,10 @@ resource rules 'Microsoft.ServiceBus/namespaces/networkRuleSets@2024-01-01' = {
     publicNetworkAccess: 'Enabled'
     trustedServiceAccessEnabled: true
     ipRules: []
-    virtualNetworkRules: []
+    virtualNetworkRules: [{
+      subnet: { id: subnet.id }
+      ignoreMissingVnetServiceEndpoint: false
+    }]
   }
 }
 resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {

@@ -47,7 +47,11 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
       }
       {
         name: endpointSubnet
-        properties: { addressPrefix: '10.53.0.64/26', privateEndpointNetworkPolicies: 'Disabled' }
+        properties: {
+          addressPrefix: '10.53.0.64/26'
+          privateEndpointNetworkPolicies: 'Disabled'
+          serviceEndpoints: [{ service: 'Microsoft.ServiceBus', locations: [region] }]
+        }
       }
     ], includeGatewaySubnet ? [
       {
