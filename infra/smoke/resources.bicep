@@ -221,7 +221,7 @@ resource appsEnvironment 'Microsoft.App/managedEnvironments@2025-01-01' = {
   properties: {
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
     vnetConfiguration: { internal: true, infrastructureSubnetId: '${network.id}/subnets/${appSubnet}' }
-    appLogsConfiguration: { destination: 'none' }
+    appLogsConfiguration: { destination: 'azure-monitor' }
   }
 }
 resource job 'Microsoft.App/jobs@2025-01-01' = {
