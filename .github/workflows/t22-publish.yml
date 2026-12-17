@@ -1,0 +1,42 @@
+name: Publish one synthetic T22 image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: foundry-t22-smoke-0553a55
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.repository == 'AniudhNegi/foundry-rag' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 0553a550f36e97feadbdb98201188752dc88b1d5
+          persist-credentials: false
+      - name: Rebuild and check the reviewed public sources
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          context="$(mktemp -d)"
+          python3 scripts/package_t22.py "$context/foundry-t22.pyz"
+          docker build --tag ghcr.io/aniudhnegi/foundry-rag-t22-smoke-0553a55:0553a55 \
+            --file infra/t22-smoke/Dockerfile "$context"
+          docker run --rm -i --network none --read-only --entrypoint python \
+            ghcr.io/aniudhnegi/foundry-rag-t22-smoke-0553a55:0553a55 \
+            - /app/foundry-t22.pyz < scripts/check_t22_image.py
+      - name: Push the single verified image
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          export DOCKER_CONFIG="$(mktemp -d)"
+          trap 'rm -rf -- "$DOCKER_CONFIG"' EXIT
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker push ghcr.io/aniudhnegi/foundry-rag-t22-smoke-0553a55:0553a55
