@@ -1,6 +1,7 @@
 """Read Entra-authorized, version-pinned Blob bytes for citation previews."""
 
 from dataclasses import dataclass
+from email.utils import formatdate
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
@@ -16,6 +17,7 @@ _ID = re.compile(r"[a-f0-9]{64}")
 _VERSION = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,20}Z")
 _ETAG = re.compile(r'"[A-Za-z0-9._-]{1,128}"')
 _RANGE = re.compile(r"bytes (\d{1,20})-(\d{1,20})/(\d{1,20})")
+_API = "2023-11-03"
 MAX_PREVIEW_BYTES = 65536
 
 
@@ -25,6 +27,18 @@ class BlobError(RuntimeError):
     def __init__(self, message, *, status=None):
         super().__init__(message)
         self.status = status
+
+
+def _headers(get_token):
+    try:
+        token = get_token()
+    except Exception:
+        raise BlobError("Could not acquire an Entra token for Blob") from None
+    if (not isinstance(token, str) or not token or not token.isascii()
+            or any(ord(ch) < 33 or ord(ch) == 127 for ch in token)):
+        raise BlobError("Blob Entra token is missing or invalid")
+    return {"Authorization": "Bearer " + token, "x-ms-version": _API,
+            "x-ms-date": formatdate(usegmt=True)}
 
 
 def _get(url, headers, size):
@@ -86,19 +100,12 @@ class AzureBlob:
     def read(self, target):
         if not isinstance(target, BlobSlice) or target.container not in self.allowed_containers:
             raise BlobError("Blob container is not available to this reader")
-        try:
-            token = self.get_token()
-        except Exception:
-            raise BlobError("Could not acquire an Entra token for Blob") from None
-        if (not isinstance(token, str) or not token or not token.isascii()
-                or any(ord(ch) < 33 or ord(ch) == 127 for ch in token)):
-            raise BlobError("Blob Entra token is missing or invalid")
         end = target.offset + target.length - 1
         encoded_name = quote(target.name, safe="/")
         query = urlencode({"versionid": target.version_id})
         url = f"{self.endpoint}/{target.container}/{encoded_name}?{query}"
         status, headers, data = self.get(url, {
-            "Authorization": "Bearer " + token, "x-ms-version": "2023-11-03",
+            **_headers(self.get_token),
             "x-ms-range": f"bytes={target.offset}-{end}", "If-Match": target.etag,
         }, target.length)
         # urllib headers are case-insensitive, but injected transports may use a dict.

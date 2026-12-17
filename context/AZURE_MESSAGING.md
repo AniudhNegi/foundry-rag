@@ -26,3 +26,12 @@ serve stored HTML or forward storage response headers.
 
 Tests simulate the Blob response. A deployed storage account, creation of
 derived preview artifacts, and live access tests are separate steps.
+
+`AzureBlobWriter` writes one bounded preview per artifact under a deterministic
+source, citation and content key. A [conditional Put Blob request](https://learn.microsoft.com/en-us/rest/api/storageservices/put-blob)
+prevents replacement and checks the content checksum. If the object already
+exists, a bounded read must match the complete expected bytes before its
+version ID and ETag are accepted. The caller must have a leased staged source,
+use an identity scoped to the derived container, and persist the locator in
+the authorization-controlled publication catalog. The download path still
+requires matching citation authorization and the exact stored version.
