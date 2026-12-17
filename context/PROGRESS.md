@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T22 live readiness, queued PDF worker).** The opt-in worker reads only the registered, immutable Blob version of a browser PDF, extracts it, and publishes the complete search manifest. The protected status endpoint derives Ready from a committed publication. Local tests cover exact ETag/version, duplicate delivery after commit, and scope denial. Next: preflight gated Azure infrastructure and real Entra sign-in with a synthetic fixture. Nothing has been provisioned.
+**Current handoff (T22 Azure preflight, offline).** The [default-off synthetic messaging template](../infra/t22-smoke/README.md) defines managed-identity upload-event delivery, one private worker queue, and narrow access. No resources were deployed. Next: compose the temporary API and worker with the private data services and real Entra sign-in before starting the approved four-hour window.
+
+**Earlier handoff (T22 live readiness, queued PDF worker).** The opt-in worker reads only the registered, immutable Blob version of a browser PDF, extracts it, and publishes the complete search manifest. The protected status endpoint derives Ready from a committed publication. Local tests cover exact ETag/version, duplicate delivery after commit, and scope denial. Next: preflight gated Azure infrastructure and real Entra sign-in with a synthetic fixture. Nothing has been provisioned.
 
 **Earlier handoff (T22 live readiness, private PDF upload).** The loopback browser now sends PDFs to the protected API rather than requiring a direct route to private Blob Storage. Local tests cover bounded upload authorization, same-origin browser requests, and create-only Blob writes. Next: connect durable job references to bounded PDF processing and publish Ready only after the version is active. No Azure provisioning or workbook upload occurred.
 
