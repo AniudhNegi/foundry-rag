@@ -40,3 +40,12 @@ jobs:
           python scripts/check_ci.py
           python -m compileall -q src
           python -m unittest discover -s tests -v
+      - name: Build and smoke-test the unpushed T22 runtime image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: |
+          context="$(mktemp -d)"
+          python scripts/package_t22.py "$context/foundry-t22.pyz"
+          docker build --tag foundry-t22:ci --file infra/t22-smoke/Dockerfile "$context"
+          docker run --rm -i --network none --read-only --entrypoint python foundry-t22:ci \
+            - /app/foundry-t22.pyz < scripts/check_t22_image.py

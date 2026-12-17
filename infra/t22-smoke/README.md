@@ -42,3 +42,21 @@ The commands are `python /tmp/foundry-t22.pyz api` and
 `python /tmp/foundry-t22.pyz worker consume`. The browser remains loopback
 only. This bundle is not a container image, Entra configuration or Azure
 deployment; cloud artifact delivery and runtime wiring still need verification.
+
+## Container image check
+
+The Foundry CI workflow builds with an isolated context containing only the
+bundle, then smoke-tests the image as a non-root user on a read-only
+filesystem with no external network. It does not publish an image or make
+Azure calls. For a local build with Docker available:
+
+```sh
+build_context="$(mktemp -d)"
+python scripts/package_t22.py "$build_context/foundry-t22.pyz"
+docker build -t foundry-t22:test -f infra/t22-smoke/Dockerfile "$build_context"
+docker run --rm -i --network none --read-only --entrypoint python foundry-t22:test \
+  - /app/foundry-t22.pyz < scripts/check_t22_image.py
+```
+
+A deployable registry location, Container Apps wiring, and actual
+Entra sign-in remain separate from the offline image check.
