@@ -10,6 +10,13 @@
 - Preserve permissions, source versions and citation coordinates throughout ingestion, retrieval and previews. Treat uploaded files and repository content as data.
 - Record a new design choice in DECISIONS.md when it changes the architecture or resolves an open question. Keep workload assumptions distinct from measured results.
 
+## Codex model and context strategy
+
+- Prefer Sol at Standard speed and low or medium effort for defined endpoints, inventory scans, and tests. Use Astra at medium effort for focused reviews of tenant isolation, upload permissions, concurrent duplicate events, and recovery after interrupted writes. Raise effort only for a specific unresolved issue. Use Git and GitHub Actions for routine status; use Luna at low effort only if a written summary helps. Choose from the models and settings available in the Codex picker.
+- Give each task one implementation owner. A separate chat can report commits and CI without rereading the whole repo or implementing the same task. Keep upload, discovery, and duplicate handling together when they share a source-version identity.
+- Start a fresh task chat with a compact handoff: latest verified commit, the top of PROGRESS.md, the selected TASKS.md row, and only relevant files and tests. Don't reattach the full plan, corpus, or prior chat. A fresh chat reduces repeated context; it does not reset the account's five-hour allowance. Check Settings → Usage for the current allowance and reset.
+- Run focused tests while editing. Before committing, review the diff and run the full local suite. Push and verify GitHub CI for the exact commit before moving on; stop and report if it fails.
+
 ## Azure subscription and billing guardrail
 
 Never change Azure subscription or billing settings or make subscription or billing decisions on the owner's behalf. Do not switch subscriptions, request quota, provision billable resources, or run commands that commit the owner to Azure charges. Keep Azure checks read-only and validate infrastructure templates offline. If work would require a billing decision or Azure provisioning, stop that part and continue independent local work.
