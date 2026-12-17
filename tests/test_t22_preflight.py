@@ -34,6 +34,9 @@ class LoopbackTests(unittest.TestCase):
         self.assertNotIn(b'input type="password"', page)
         self.assertIn(b"/assets/t22-signin.js", page)
         self.assertNotIn(b"Bearer ", page)
+        self.assertIn(b"Sign-in check only.", page)
+        self.assertIn(b'id="upload" disabled', page)
+        self.assertIn(b'id="check" disabled', page)
         self.assertIn("https://login.microsoftonline.com", dict(response.call_args.args[1])["Content-Security-Policy"])
 
     def test_relay_forwards_bearer_only_to_an_allowed_synthetic_path(self):
@@ -41,6 +44,9 @@ class LoopbackTests(unittest.TestCase):
         conn.getresponse.return_value.status = 200
         conn.getresponse.return_value.read.return_value = b'{"status":"ready"}'
         server = app(TENANT, CLIENT, API, connect=lambda: conn)
+        page = b"".join(server({**TEST_ENV, "PATH_INFO": "/"}, response))
+        self.assertNotIn(b'id="upload" disabled', page)
+        self.assertNotIn(b"Sign-in check only.", page)
         self.assertEqual(server({**TEST_ENV, "PATH_INFO": SOURCE + "/status"}, response),
                          [b'{"status":"ready"}'])
         conn.request.assert_called_once_with("GET", SOURCE + "/status", body=None,

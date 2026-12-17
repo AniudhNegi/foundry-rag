@@ -39,6 +39,9 @@ async function request(path, tokenId, body, contentType = "application/json") {
         if (response.status === 413) throw new Error("The PDF exceeds the upload limit.");
         if (response.status === 415) throw new Error("Choose a PDF file.");
         if (response.status === 404) throw new Error("Not available. The upload may still be awaiting discovery, or access may have changed.");
+        if (response.status === 503 && typeof window !== "undefined" && window.foundryGetAccessToken) {
+            throw new Error("The private Azure API is not ready. No document action was completed.");
+        }
         throw new Error("The request failed. Try again or contact the operator.");
     }
     return response.json();

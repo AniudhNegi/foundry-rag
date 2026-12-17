@@ -72,6 +72,13 @@ def app(tenant, client, audience, connect=None):
     html = html.replace(b'id="collection"', b'id="collection" value="synthetic-t22" readonly')
     html = html.replace(b'<script src="/assets/foundry-flow.js"', b'<script src="/assets/t22-signin.js" defer></script>'
                         b'<script src="/assets/foundry-flow.js"')
+    if connect is None:
+        html = html.replace(
+            b"Synthetic T22 test. Use only the generated test PDF.",
+            b"Sign-in check only. Upload and status checks are disabled until the private Azure API is connected.",
+        ).replace(b'id="upload">', b'id="upload" disabled>').replace(
+            b'id="check">', b'id="check" disabled>',
+        ).replace(b"Choose a source or upload a PDF.", b"Sign in to verify your Entra session.")
     routes = {"/": (html, "text/html; charset=utf-8"), "/auth/callback": (html, "text/html; charset=utf-8"),
               "/assets/t22-signin.js": (signin, "text/javascript; charset=utf-8"),
               "/assets/foundry-flow.js": (flow, "text/javascript; charset=utf-8")}
