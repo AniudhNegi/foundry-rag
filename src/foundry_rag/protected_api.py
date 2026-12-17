@@ -11,7 +11,7 @@ from .entra_api import EntraAccessTokens, document_app
 from .source_access import CosmosSourceAccess
 
 
-def from_settings(settings):
+def from_settings(settings, *, reranker=None):
     def token(resource):
         return container_apps_token_provider(settings, resource=resource)
 
@@ -29,7 +29,7 @@ def from_settings(settings):
     blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived"}), token("https://storage.azure.com/"))
     reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,
-                        search=search, blob=blob, models=models)
+                        search=search, blob=blob, models=models, reranker=reranker)
 
     if "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
         return reader

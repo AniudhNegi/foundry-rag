@@ -13,6 +13,7 @@ from .azure_search import SearchError
 from .contracts import JobState
 from .cosmos_publication import CatalogError
 from .document_flow import DocumentQuery
+from .rerank import RerankUnavailable
 
 _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
 _SOURCE = r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/"
@@ -136,7 +137,7 @@ def _question(environ):
     return question.strip()
 
 
-def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models):
+def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None):
     """Serve status, answers and previews through one tenant-bound API.
 
     The host supplies fresh source and version entitlements. open_catalog
@@ -185,7 +186,7 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
             catalog = open_catalog(principal.tenant_id, collection, source)
             if catalog is None or (catalog.tenant_id, catalog.source_id) != (principal.tenant_id, source):
                 return missing()
-            query = DocumentQuery(catalog, search, blob, models, read_version)
+            query = DocumentQuery(catalog, search, blob, models, read_version, reranker=reranker)
             if method == "POST":
                 answer = query.query(question)
                 if not entitled():
@@ -201,6 +202,8 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
                        and (value := getattr(preview.citation, f.name)) is not None}
             return send("200 OK", {"locator": locator, "version": preview.citation.source.version,
                                    "text": preview.content.decode("utf-8")})
+        except RerankUnavailable:
+            return send("503 Service Unavailable", {"error": "rerank_unavailable"})
         except (BlobError, CatalogError, FoundryError, SearchError, UnicodeDecodeError):
             return send("503 Service Unavailable", {"error": "source_unavailable"})
 

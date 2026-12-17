@@ -47,11 +47,12 @@ class DocumentPreview:
 class DocumentQuery:
     """Bind the caller's current ACL to one source, not a client-selected identity."""
 
-    def __init__(self, catalog, search, blob, models, can_read):
+    def __init__(self, catalog, search, blob, models, can_read, *, reranker=None):
         if models.config.dimensions != search.config.dimensions:
             raise ValueError("query model and Search index dimensions differ")
         self.catalog, self.search, self.blob, self.models = catalog, search, blob, models
         self.can_read = can_read
+        self.reranker = reranker
 
     def _snapshot(self):
         manifest = self.catalog.active_manifest()
@@ -71,6 +72,11 @@ class DocumentQuery:
         eligible = [chunk for chunk in ranked.evidence if chunk.key in ids and scope.permits(chunk)]
         if not eligible:
             return Answer()
+        if self.reranker is not None:
+            ordered = self.reranker.rank(question, eligible, self._scope)
+            scope, ids = self._snapshot()
+            eligible = [item.chunk for item in ordered
+                        if item.chunk.key in ids and scope.permits(item.chunk)]
         return answer(question, eligible, authorize=self._scope, choose_quotes=self.models.choose_quotes)
 
     def resolve(self, evidence_id):

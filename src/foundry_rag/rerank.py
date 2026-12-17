@@ -80,3 +80,16 @@ def rerank(query, candidates, *, config, authorize, score_pairs, report):
     ranked.sort(key=lambda entry: (-entry.score, entry.chunk.key))
     report("rerank", "ok" if ranked else "denied")
     return tuple(ranked[:config.results])
+
+
+@dataclass(frozen=True)
+class Reranker:
+    """Host-supplied scorer configuration; never take destinations from a request."""
+
+    config: RerankConfig
+    score_pairs: object
+    report: object
+
+    def rank(self, question, candidates, authorize):
+        return rerank(question, candidates, config=self.config, authorize=authorize,
+                      score_pairs=self.score_pairs, report=self.report)

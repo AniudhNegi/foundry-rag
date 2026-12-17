@@ -13,6 +13,7 @@ import jwt
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest
 from foundry_rag import protected_api
 from foundry_rag.source_access import CosmosSourceAccess
+from foundry_rag.rerank import RerankConfig, Reranker
 from foundry_rag.entra_api import EntraAccessTokens, document_app, status_app
 
 
@@ -89,7 +90,7 @@ class EntraApiTests(TestCase):
         self.assertEqual(self.request(self.token())[0], "404 Not Found")
         self.assertEqual(len(self.checked), 1)
 
-    def document_routes(self):
+    def document_routes(self, reranker=None):
         self.source = SourceVersion(self.tenant, "guide", "v1", "reader", Modality.PDF, SourceState.ACTIVE)
         self.chunk = Chunk(Citation(self.source, page=63), 0, "Document D | 1.29", "fixture", "v1")
         self.opened, self.reads, self.calls = [], [], []
@@ -124,13 +125,61 @@ class EntraApiTests(TestCase):
         self.app = document_app(
             self.tokens, allowed=self.allowed, load_status=self.load, open_catalog=open_catalog,
             can_read=lambda principal, collection, version: self.version_access and version == self.source,
-            search=self.search, blob=self.blob, models=self.models,
+            search=self.search, blob=self.blob, models=self.models, reranker=reranker,
         )
 
     def post_question(self, token, body=b'{"question":"What is the score?"}', **extra):
         return self.request(token, REQUEST_METHOD="POST", PATH_INFO=self.base + "/answer",
                             CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/json",
                             **{"wsgi.input": BytesIO(body), **extra})
+
+    def test_reranker_receives_only_authorized_published_evidence(self):
+        scored = []
+        outcomes = []
+
+        def pairs(items, **config):
+            scored.append((items, config))
+            return [1.0]
+
+        self.document_routes(Reranker(RerankConfig("synthetic-v1"), pairs,
+                                     lambda *args: outcomes.append(args)))
+        original = self.search.retrieve
+        hidden = Chunk(Citation(self.source, page=62), 0, "Not published", "fixture", "v1")
+
+        def retrieve(*args, **kwargs):
+            result = original(*args, **kwargs)
+            return SimpleNamespace(evidence=(hidden, *result.evidence))
+
+        self.search.retrieve = retrieve
+        code, body = self.post_question(self.token())
+        self.assertEqual(code, "200 OK")
+        self.assertEqual(body["claims"][0]["quote"], self.chunk.text)
+        self.assertEqual(scored, [((("What is the score?", self.chunk.text),),
+                                  {"model_version": "synthetic-v1", "timeout_seconds": 2.0})])
+        self.assertEqual(outcomes, [("rerank", "ok")])
+
+    def test_reranker_timeout_is_a_redacted_error_and_skips_answer_model(self):
+        outcomes = []
+
+        def timeout(*args, **kwargs):
+            raise TimeoutError("provider details must not reach the caller")
+
+        self.document_routes(Reranker(RerankConfig("synthetic-v1"), timeout,
+                                     lambda *args: outcomes.append(args)))
+        self.assertEqual(self.post_question(self.token()),
+                         ("503 Service Unavailable", {"error": "rerank_unavailable"}))
+        self.assertEqual(self.calls, ["search"])
+        self.assertEqual(outcomes, [("rerank", "failed")])
+
+    def test_revocation_during_reranking_skips_answer_model(self):
+        def score(*args, **kwargs):
+            self.version_access = False
+            return [1.0]
+
+        self.document_routes(Reranker(RerankConfig("synthetic-v1"), score, lambda *_: None))
+        self.assertEqual(self.post_question(self.token()),
+                         ("200 OK", {"abstained": True, "claims": []}))
+        self.assertEqual(self.calls, ["search"])
 
     def test_signed_caller_can_ask_and_open_exact_version_citation(self):
         self.document_routes()
