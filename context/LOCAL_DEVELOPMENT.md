@@ -63,15 +63,16 @@ link to page 2, whose extracted text contains **73 canisters**.
 Opt in with \`FOUNDRY_LOCAL_BROWSER=1 python -m foundry_rag.protected_api\`
 after supplying the protected API settings. The server binds to loopback.
 The browser accepts short-lived delegated read and upload test tokens;
-there is no production sign-in integration yet. Tokens are not persisted
-or forwarded to the Blob upload host. The upload sends the PDF directly to
-the object's short-lived storage URL, then returns the source ID. Check
-status until Ready; Ask returns verified excerpts with clickable,
+there is no production sign-in integration yet. The browser sends the PDF
+to the authenticated API on the same origin. The API writes the bounded
+PDF to a server-selected Blob key with its managed identity and returns
+only the source ID. It does not send a storage token or URL to the browser.
+Check status until Ready; Ask returns verified excerpts with clickable,
 reauthorized citation previews. The UI distinguishes failed processing,
 no evidence, and an unavailable or revoked citation.
 
 The browser script test simulates storage and API responses and verifies
 queued → Ready → page 63, denial after citation open, and failure and empty
 answer states. The local PDF demo remains the way to try a real private
-PDF without any cloud calls. Real Entra sign-in, storage CORS, deployed
+PDF without any cloud calls. Real Entra sign-in, private Blob network routing, deployed
 ingestion and workbook sign-off are not covered by the developer UI tests.

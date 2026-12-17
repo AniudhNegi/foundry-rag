@@ -32,7 +32,7 @@ _HTML = b"""<!doctype html>
 _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
             ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
-             "connect-src 'self' https://*.blob.core.windows.net; base-uri 'none'; frame-ancestors 'none'")]
+             "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")]
 
 
 def browser_flow(api):

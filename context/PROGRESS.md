@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T22, local developer web checkpoint).** [Sources and Ask](LOCAL_DEVELOPMENT.md#t22-protected-developer-browser) exercise the protected upload, readiness, answer, and exact citation contracts through an opt-in loopback UI with a synthetic browser script fixture. Live Entra sign-in, real Blob CORS, queued ingestion and private workbook browser sign-off remain open. No Azure calls were made during this slice.
+**Current handoff (T22 live readiness, private PDF upload).** The loopback browser now sends PDFs to the protected API rather than requiring a direct route to private Blob Storage. Local tests cover bounded upload authorization, same-origin browser requests, and create-only Blob writes. Next: connect durable job references to bounded PDF processing and publish Ready only after the version is active. No Azure provisioning or workbook upload occurred.
+
+**Earlier handoff (T22, local developer web checkpoint).** [Sources and Ask](LOCAL_DEVELOPMENT.md#t22-protected-developer-browser) exercise the protected upload, readiness, answer, and exact citation contracts through an opt-in loopback UI with a synthetic browser script fixture. Live Entra sign-in, real Blob CORS, queued ingestion and private workbook browser sign-off remain open. No Azure calls were made during this slice.
 
 **Earlier handoff (T21, offline citation contract).** Protected answers carry server-derived locators and source versions alongside verified quotes. API tests cover page 63 and suppression of an answer and preview when the evidence leaves the publication manifest. Browser integration is next (T22); live workbook acceptance and free-form generation remain open.
 

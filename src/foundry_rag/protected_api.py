@@ -38,7 +38,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
         writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
                                     settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
         reader = upload_routes(reader, writers, access, blob_service(settings),
-                               enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
+                               enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
+                               private_pdf=developer_ui or settings.get("FOUNDRY_PRIVATE_PDF_UPLOAD") == "1")
     if developer_ui:
         from .browser_flow import browser_flow
         return browser_flow(reader)

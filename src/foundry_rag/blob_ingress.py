@@ -17,6 +17,7 @@ from .entra_api import Unauthorized, guid
 _ROUTE = re.compile(r"/v1/collections/([A-Za-z0-9_-]{1,64})/uploads")
 _EXT = re.compile(r"[a-z0-9]{1,12}")
 _JOB_STATES = frozenset(state.value for state in JobState)
+MAX_PDF_BYTES = 12 * 1024 * 1024
 _SUBJECT = "/blobServices/default/containers/inputs/blobs/"
 
 
@@ -59,7 +60,7 @@ def issue_upload(service, name):
     return service.get_blob_client("inputs", name).url + "?" + signature
 
 
-def upload_routes(fallback, tokens, access, service, entries):
+def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=False):
     def app(env, start_response):
         match = _ROUTE.fullmatch(env.get("PATH_INFO", ""))
         if not match:
@@ -80,6 +81,24 @@ def upload_routes(fallback, tokens, access, service, entries):
             if not entry or not access.can_upload(user, entry.collection, entry.policy):
                 return send("403 Forbidden", {"error": "upload_denied"})
             size = env.get("CONTENT_LENGTH", "")
+            if private_pdf:
+                media_type = env.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
+                if media_type != "application/pdf":
+                    return send("415 Unsupported Media Type", {"error": "pdf_required"})
+                if not re.fullmatch(r"[1-9][0-9]{0,7}", size):
+                    raise ValueError
+                length = int(size)
+                if length > MAX_PDF_BYTES:
+                    return send("413 Content Too Large", {"error": "upload_too_large"})
+                raw = env["wsgi.input"].read(length)
+                if len(raw) != length or not raw.startswith(b"%PDF-"):
+                    raise ValueError
+                if not access.can_upload(user, entry.collection, entry.policy):
+                    return send("403 Forbidden", {"error": "upload_denied"})
+                name = f"{entry.prefix}{uuid4().hex}.pdf"
+                # A server-generated name, a create-only write, and no signed URL returned.
+                service.get_blob_client("inputs", name).upload_blob(raw, overwrite=False)
+                return send("201 Created", {"source": source_id(service.account_name, name)})
             if (not re.fullmatch(r"[1-9][0-9]{0,3}", size) or int(size) > 1024
                     or env.get("CONTENT_TYPE", "").split(";")[0].strip() != "application/json"):
                 raise ValueError

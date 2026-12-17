@@ -22,19 +22,21 @@ for (const id of ["read", "collection", "source"]) {
     });
 }
 
-async function request(path, tokenId, body) {
+async function request(path, tokenId, body, contentType = "application/json") {
     const token = el(tokenId).value.trim();
     if (!token) throw new Error("Enter the " + tokenId + " token.");
     const headers = {Authorization: "Bearer " + token};
-    if (body !== undefined) headers["Content-Type"] = "application/json";
+    if (body !== undefined) headers["Content-Type"] = contentType;
     const response = await fetch(path, {
         method: body === undefined ? "GET" : "POST",
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: contentType === "application/json" && body !== undefined ? JSON.stringify(body) : body,
         headers, credentials: "omit", redirect: "error", cache: "no-store",
     });
     if (!response.ok) {
         if (response.status === 401) throw new Error("Token is missing, invalid, or expired.");
         if (response.status === 403) throw new Error("This session does not have access.");
+        if (response.status === 413) throw new Error("The PDF exceeds the upload limit.");
+        if (response.status === 415) throw new Error("Choose a PDF file.");
         if (response.status === 404) throw new Error("Not available. The upload may still be awaiting discovery, or access may have changed.");
         throw new Error("The request failed. Try again or contact the operator.");
     }
@@ -51,16 +53,6 @@ async function run(callback) {
     }
 }
 
-function uploadLocation(value) {
-    const url = new URL(value);
-    if (url.protocol !== "https:" || !/^[a-z0-9]{3,24}\.blob\.core\.windows\.net$/.test(url.hostname)
-            || url.username || url.password || url.port || url.hash || !url.pathname.startsWith("/inputs/")
-            || !url.searchParams.has("sig")) {
-        throw new Error("The upload link is not a valid storage destination.");
-    }
-    return url.href;
-}
-
 el("upload").addEventListener("click", () => run(async () => {
     clear();
     readySource = null;
@@ -68,17 +60,9 @@ el("upload").addEventListener("click", () => run(async () => {
     if (!file || !/\.pdf$/i.test(file.name) || !file.size || file.size > 12 * 1024 * 1024) {
         throw new Error("Choose a PDF up to 12 MiB.");
     }
-    const grant = await request(collection() + "/uploads", "write", {extension: "pdf"});
-    if (grant.method !== "PUT" || !/^[a-f0-9]{64}$/.test(grant.source)) {
-        throw new Error("The API did not return a valid upload grant.");
-    }
-    const response = await fetch(uploadLocation(grant.url), {
-        method: "PUT", body: file, credentials: "omit", redirect: "error",
-        referrerPolicy: "no-referrer",
-        headers: {"x-ms-blob-type": "BlockBlob", "If-None-Match": "*", "x-ms-version": "2023-11-03"},
-    });
-    if (!response.ok) throw new Error("Upload failed. Request a new upload link and retry.");
-    el("source").value = grant.source;
+    const result = await request(collection() + "/uploads", "write", file, "application/pdf");
+    if (!/^[a-f0-9]{64}$/.test(result.source)) throw new Error("The API did not return a valid source ID.");
+    el("source").value = result.source;
     status("Uploaded. Check status to see when this source is Ready.");
 }));
 

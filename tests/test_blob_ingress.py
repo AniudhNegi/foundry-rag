@@ -80,6 +80,55 @@ class BlobIngressTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             enrollments(json.dumps([row, {**row, "collection": "second", "prefix": "registered/private/"}]))
 
+    def test_private_pdf_proxy_never_returns_a_ticket_and_checks_access_twice(self):
+        from types import SimpleNamespace
+
+        tenant = str(uuid4())
+        writes, checks = [], []
+        entry = enrollments(json.dumps([dict(tenant=tenant, collection="guides",
+                                              prefix="manuals/", policy="reader")]))
+        tokens = SimpleNamespace(authenticate=lambda _: SimpleNamespace(tenant_id=tenant))
+        allow = [True]
+
+        def can_upload(user, collection, policy):
+            checks.append((user.tenant_id, collection, policy))
+            return allow[0]
+
+        def client(container, name):
+            return SimpleNamespace(upload_blob=lambda body, **options:
+                                   writes.append((container, name, body, options)))
+
+        app = upload_routes(None, tokens, SimpleNamespace(can_upload=can_upload),
+                            SimpleNamespace(account_name="fixture", get_blob_client=client),
+                            entry, private_pdf=True)
+
+        def request(collection="guides", body=b"%PDF-1.7\nopaque fixture", size=None,
+                    media_type="application/pdf"):
+            env = dict(PATH_INFO=f"/v1/collections/{collection}/uploads", REQUEST_METHOD="POST",
+                       CONTENT_TYPE=media_type, CONTENT_LENGTH=str(len(body) if size is None else size))
+            env["wsgi.input"] = BytesIO(body)
+            codes = []
+            response = app(env, lambda code, headers: codes.append(code))
+            return codes[0], json.loads(response[0])
+
+        self.assertEqual(request(collection="outside")[0], "403 Forbidden")
+        allow[0] = False
+        self.assertEqual(request()[0], "403 Forbidden")
+        allow[0] = True
+        self.assertEqual(request(body=b"not a PDF")[0], "400 Bad Request")
+        self.assertEqual(request(size=99999999)[0], "413 Content Too Large")
+        self.assertEqual(request(media_type="application/json")[0], "415 Unsupported Media Type")
+        self.assertFalse(writes)
+        checks.clear()
+        code, body = request()
+        self.assertEqual(code, "201 Created")
+        self.assertEqual(set(body), {"source"})
+        self.assertEqual(checks, [(tenant, "guides", "reader")] * 2)
+        container, name, raw, options = writes[0]
+        self.assertEqual((container, options), ("inputs", {"overwrite": False}))
+        self.assertRegex(name, r"^manuals/[a-f0-9]{32}\.pdf$")
+        self.assertTrue(raw.startswith(b"%PDF-"))
+
     @unittest.skipUnless(shutil.which("azurite-blob"), "install azurite@3.38.0 to exercise Blob Storage locally")
     def test_upload_inventory_and_redelivery(self):
         with TemporaryDirectory() as folder:
