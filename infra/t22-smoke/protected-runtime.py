@@ -45,7 +45,9 @@ def traced(api, report):
                         outcome = "ok"
                     elif status[:3] in ("401", "403", "404"):
                         outcome = "denied"
-                report(span.finish(outcome))
+                record = span.finish(outcome)
+                record["route_key"] = record.pop("version_key")
+                report(record)
 
     return serve
 

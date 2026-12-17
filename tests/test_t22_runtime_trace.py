@@ -24,7 +24,7 @@ class RuntimeTraceTests(unittest.TestCase):
         record, = records
         self.assertEqual(record["outcome"], "ok")
         self.assertEqual(set(record), {"trace_id", "span_id", "parent_span_id", "stage",
-                                      "version_key", "attempt", "duration_ms", "outcome"})
+                                      "route_key", "attempt", "duration_ms", "outcome"})
         self.assertNotIn("private", str(records))
         self.assertNotIn("source/answer", str(records))
 
