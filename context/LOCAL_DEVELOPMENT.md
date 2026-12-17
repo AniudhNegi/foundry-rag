@@ -31,3 +31,30 @@ synthetic source and its physical page. Unsupported questions abstain.
 The routes expose public synthetic fixtures only. They do not accept local
 paths, identity claims, or real-source configuration. The hosted application
 will use separate authenticated routes and service-backed adapters.
+
+## Local PDF upload and citation
+
+This local-only prototype accepts one text-layer PDF and returns exact matching
+lines from the uploaded document. It binds to IPv4 loopback, writes no upload
+files, and makes no Azure or model calls. It is not the authenticated or
+Azure-backed workbook benchmark.
+
+```sh
+python3 -m pip install -r requirements-browser.txt
+PYTHONPATH=src python3 -m foundry_rag.pdf_browser --port 8004
+```
+
+Open `http://127.0.0.1:8004/`, upload a PDF, wait for **Ready**, and ask for a
+distinctive field using words from the document. The citation page shows the
+physical page number, document SHA-256, and extracted page text. A replacement
+invalidates links to the previous version. No answer is returned without a
+unique matching line. This demo does not render the PDF layout or run OCR.
+
+To generate a known fresh fixture outside the repository:
+
+```sh
+python3 tests/pdf_browser_fixture.py /tmp/foundry-pdf-browser.pdf 'Orion reserve capacity: 73 canisters.'
+```
+
+Upload it and ask **What is the Orion reserve capacity?** The result should
+link to page 2, whose extracted text contains **73 canisters**.

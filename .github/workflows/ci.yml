@@ -25,6 +25,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: Install the pinned PDF reader for the browser-flow tests
+        run: python -m pip install -r requirements-browser.txt
       - name: Formatting, syntax, build validation and unit tests
         env:
           PYTHONPATH: src
