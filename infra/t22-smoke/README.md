@@ -122,3 +122,42 @@ or delete a deployment. Before a paid run, confirm an independently
 scheduled authenticated cleanup path can actually run, including if the
 Mac goes offline. Begin deletion at the earlier boundary, verify absence,
 and don't use an expiry tag as a guaranteed cutoff.
+
+## Independent GitHub teardown runner
+
+The manual **Independent T22 teardown** workflow has a rehearsal mode using
+local provider fixtures and a live mode using GitHub OIDC federation. Live mode
+requires an existing authorized identity in repository variables
+`T22_TEARDOWN_TENANT_ID` and `T22_TEARDOWN_CLIENT_ID`. That identity must trust
+`repo:AniudhNegi/foundry-rag:ref:refs/heads/main` with audience
+`api://AzureADTokenExchange`. Its effective resource-group permissions must
+include reading and deleting the reviewed resource types and deployment stack.
+Identity creation and Azure role grants require separate owner authorization.
+
+Before dispatching live mode, prepare a JSON manifest containing `run`
+(the serialized `t22_deadline.Run`) and `resources` (the exact reviewed list
+of objects with ARM `id` and `apiVersion`). Pin its canonical SHA256 with
+`t22_watchdog.fingerprint`. Do not include credentials or private data.
+Choose a fresh run ID and clock starting within two minutes after successful
+arming. The workflow refuses pre-existing stack or resource IDs and verifies
+effective read/delete actions. Wait for the uploaded `teardown-armed` artifact
+and the running watch step before starting any Azure deployment. Verify the
+artifact hash, commit, GitHub run ID and absolute times. If runner startup or
+authentication misses that window, generate a new manifest and re-arm.
+
+The GitHub runner remains active independently of the Mac. It exchanges fresh
+OIDC credentials for each ARM call, begins deletion at `watch_at` (no later than
++2h45m), and checks every pinned ID for absence. Only the named stack is deleted,
+using delete-resources with resource-group and management-group detach.
+Tags must match and managed IDs must be a subset of the reviewed inventory,
+allowing cleanup after partial creation or deletion. Unknown managed IDs halt
+deletion. HTTP failures retry until the absolute four-hour deadline, then fail
+the workflow visibly. An absent stack with remaining resources fails verification.
+A canceled runner, GitHub outage, Azure denial or slow provider deletion can
+still defeat the cutoff. Keep time for recovery and verify actual absence.
+
+Run the same rehearsal locally with
+`python -m unittest discover -s tests -p test_t22_watchdog.py -v`.
+A green rehearsal proves cleanup logic. Live readiness additionally requires
+successful federation, effective permission checks and an armed GitHub run with
+the actual reviewed inventory. The rehearsal makes no Azure requests.

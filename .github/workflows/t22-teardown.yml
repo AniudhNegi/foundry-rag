@@ -1,0 +1,69 @@
+name: Independent T22 teardown
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Local-provider rehearsal or authenticated live teardown
+        type: choice
+        options: [rehearsal, live]
+        default: rehearsal
+      manifest:
+        description: Reviewed run and exact resource inventory as JSON
+        type: string
+        default: '{}'
+      manifest_sha256:
+        description: SHA256 of canonical reviewed manifest
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  rehearsal:
+    if: github.repository == 'AniudhNegi/foundry-rag' && github.ref == 'refs/heads/main' && inputs.mode == 'rehearsal'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s tests -p test_t22_watchdog.py -v
+
+  teardown:
+    if: github.repository == 'AniudhNegi/foundry-rag' && github.ref == 'refs/heads/main' && inputs.mode == 'live'
+    runs-on: ubuntu-latest
+    timeout-minutes: 245
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: foundry-t22-independent-teardown
+      cancel-in-progress: false
+    env:
+      T22_TEARDOWN_CLIENT_ID: ${{ vars.T22_TEARDOWN_CLIENT_ID }}
+      T22_TEARDOWN_TENANT_ID: ${{ vars.T22_TEARDOWN_TENANT_ID }}
+      T22_MANIFEST: ${{ inputs.manifest }}
+      T22_MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Authenticate and verify empty reviewed scope
+        run: python scripts/t22_watchdog.py arm
+      - name: Publish arming evidence before the Azure run starts
+        uses: actions/upload-artifact@v4
+        with:
+          name: teardown-armed
+          path: teardown-armed.json
+          retention-days: 7
+          if-no-files-found: error
+      - name: Wait independently, delete at the deadline, and verify absence
+        run: python scripts/t22_watchdog.py watch

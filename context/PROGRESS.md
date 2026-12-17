@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T22 sign-in and deadline guards, offline).** The localhost browser uses Entra authorization-code PKCE and a synthetic-only HTTPS relay to the private API. The UTC deadline guard refuses missing wakes and mismatched cleanup ownership. Code and tests run locally; actual Entra consent/sign-in, a reachable VPN, and a verified independent Azure teardown wake remain before paid validation.
+**Current handoff (T22 independent teardown, 2026-12-18).** A GitHub-hosted watchdog implements pinned inventory validation, OIDC token renewal, effective permission checks, absolute cleanup timing, stack deletion, and per-resource absence verification. Local provider tests cover collisions, wrong ownership, partial deployment, failures and deadlines. The workflow rehearsal uses no Azure services. Live readiness requires an existing authorized federated identity, repository identity variables and an armed run using the actual reviewed inventory. The repository currently has no teardown identity variables. Azure runtime remains gated.
+
+**Earlier handoff (T22 sign-in and deadline guards, offline).** The localhost browser uses Entra authorization-code PKCE and a synthetic-only HTTPS relay to the private API. The UTC deadline guard refuses missing wakes and mismatched cleanup ownership. Code and tests run locally; actual Entra consent/sign-in, a reachable VPN, and a verified independent Azure teardown wake remain before paid validation.
 
 **Earlier handoff (T22 private browser VPN preflight, offline).** A separately gated, optional certificate-based VPN is prepared for the Mac; the Container Apps environment stays internal. Both gates stay off by default. No deployment. Pending VPN approval, private client connection, delegated sign-in, synthetic upload and verified teardown.
 
