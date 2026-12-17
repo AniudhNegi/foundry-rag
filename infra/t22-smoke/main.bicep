@@ -6,17 +6,21 @@ param deployApproved bool = false
 @maxLength(12)
 param runId string
 param expiresUtc string
-param inputStorageName string
-param testNetworkName string
-param workerPrincipalId string
+module data './private-data.bicep' = if (deployApproved) {
+  name: 'fdrt22-data-${runId}'
+  params: {
+    runId: runId
+    expiresUtc: expiresUtc
+  }
+}
 
 module messaging './private-messaging.bicep' = if (deployApproved) {
   name: format('fdrt22-messaging-{0}', runId)
   params: {
     runId: runId
     expiresUtc: expiresUtc
-    inputStorageName: inputStorageName
-    testNetworkName: testNetworkName
-    workerPrincipalId: workerPrincipalId
+    inputStorageName: data!.outputs.inputStorageName
+    testNetworkName: data!.outputs.networkName
+    workerPrincipalId: data!.outputs.workerPrincipalId
   }
 }
