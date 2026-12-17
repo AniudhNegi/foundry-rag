@@ -36,7 +36,7 @@ will use separate authenticated routes and service-backed adapters.
 
 This local-only prototype accepts one text-layer PDF and returns exact matching
 lines from the uploaded document. It binds to IPv4 loopback, writes no upload
-files, and makes no Azure or model calls. It is not the authenticated or
+files, and makes no Azure or model calls. For overview prompts starting with Explain, Compare, Describe, Summarize, or List, it can also show a few directly cited excerpts. This is extractive, not a generated explanation. It is not the authenticated or
 Azure-backed workbook benchmark.
 
 ```sh
@@ -47,8 +47,7 @@ PYTHONPATH=src python3 -m foundry_rag.pdf_browser --port 8004
 Open `http://127.0.0.1:8004/`, upload a PDF, wait for **Ready**, and ask for a
 distinctive field using words from the document. The citation page shows the
 physical page number, document SHA-256, and extracted page text. A replacement
-invalidates links to the previous version. No answer is returned without a
-unique matching line. This demo does not render the PDF layout or run OCR.
+invalidates links to the previous version. A direct lookup requires a unique matching line; overview prompts can return excerpts from up to four pages. This demo does not render the PDF layout or run OCR.
 
 To generate a known fresh fixture outside the repository:
 

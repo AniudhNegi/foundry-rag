@@ -3,6 +3,7 @@ from http.client import HTTPConnection
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from unittest import TestCase
+from unittest.mock import patch
 import json
 from socket import create_connection
 
@@ -65,6 +66,22 @@ class PdfBrowserTest(TestCase):
         self.assertNotEqual(new_version, version)
         self.assertEqual(self.request("GET", response["citation"])[0], 404)
         self.assertIn("91 crates", self.ask("What is the Atlas cargo limit?")["answer"])
+
+    def test_larger_extraction_and_broad_question_return_versioned_evidence(self):
+        data = make_pdf("placeholder")
+        large_page = ("ordinary background text length for the local extraction test. " * 12 + "\n") * 415
+        pages = [(1, large_page + "Graph RAG is useful when the question depends on relationships."),
+                 (2, "Hybrid RAG combines keyword and vector search for mixed questions.")]
+        with patch("foundry_rag.pdf_browser.layout_pages", return_value=iter(pages)):
+            status, body, _ = self.request("POST", "/sources", body=data, content_type="application/pdf")
+        self.assertEqual(status, 201, body)
+        result = self.ask("explain different type of rag system and its usage")
+        self.assertEqual(result["version"], sha256(data).hexdigest())
+        self.assertEqual({row["page"] for row in result["excerpts"]}, {1, 2})
+        for item in result["excerpts"]:
+            status, body, _ = self.request("GET", item["citation"])
+            self.assertEqual(status, 200)
+            self.assertIn(item["quote"], body)
 
     def test_idle_browser_connection_does_not_block_requests(self):
         with create_connection(("127.0.0.1", self.server.server_port), timeout=2):

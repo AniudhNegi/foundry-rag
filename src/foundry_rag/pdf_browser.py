@@ -1,6 +1,7 @@
 """Local, in-memory proof for uploading, asking and citing a newly uploaded PDF."""
 
 from argparse import ArgumentParser
+from dataclasses import replace
 from hashlib import sha256
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,6 +9,7 @@ from io import BytesIO
 import json
 import re
 from threading import RLock
+from textwrap import wrap
 
 from .answering import answer, preview
 from .chunking import pdf_chunks
@@ -19,6 +21,10 @@ from .publication import publish
 from .retrieval import Scope
 
 MAX_UPLOAD = 12 * 1024 * 1024
+MAX_EXTRACTED = 2000000
+_OVERVIEW = re.compile(r"^(?:explain|compare|describe|summarize|list)\b", re.I)
+_OVERVIEW_FILLER = frozenset("explain compare describe summarize list different type types kind kinds system systems its usage use uses".split())
+_APPLICABILITY = re.compile(r"\b(?:when|use|used|suitable|combines|useful|ideal|helps|best)\b", re.I)
 _TERMS = re.compile(r"[a-z0-9][a-z0-9_-]*")
 _FILLER = frozenset("a an and are can could did do does for in is me of on or please show tell that the to was what which with you".split())
 _CITE = re.compile(r"/citations/([a-f0-9]{64})/([a-f0-9]{64})")
@@ -26,6 +32,17 @@ _CITE = re.compile(r"/citations/([a-f0-9]{64})/([a-f0-9]{64})")
 
 def terms(text):
     return set(_TERMS.findall(text.casefold())) - _FILLER
+
+
+def bounded_blocks(pages):
+    for block in structured_blocks(pages):
+        section = block.section[:300]
+        if block.table_header or block.figure_ref or len(block.text) <= 3500:
+            yield replace(block, section=section)
+            continue
+        for segment in wrap(block.text, width=3500, replace_whitespace=False, break_on_hyphens=False):
+            yield replace(block, section=section, text=segment)
+
 
 
 class PdfSession:
@@ -55,8 +72,9 @@ class PdfSession:
             if reader.is_encrypted or not 1 <= len(reader.pages) <= 160:
                 raise ValueError("Use a non-encrypted PDF with 1 to 160 pages.")
             pages = {}
-            remaining = 300000
+            remaining = MAX_EXTRACTED
             for number, text in layout_pages(reader, 8):
+                text = "\n".join(line.rstrip() for line in text.splitlines() if line.strip())
                 remaining -= len(text)
                 if remaining < 0:
                     raise ValueError("The PDF has too much extracted text for this local demo.")
@@ -66,7 +84,7 @@ class PdfSession:
 
         source = SourceVersion("local-browser", "uploaded-pdf", sha256(data).hexdigest(),
                                "loopback-owner", Modality.PDF, SourceState.STAGED)
-        chunks = tuple(pdf_chunks(source, structured_blocks(pages.items()), limit=4000,
+        chunks = tuple(pdf_chunks(source, bounded_blocks(pages.items()), limit=4000,
                                   extractor_version=f"pypdf-{__version__}", chunker_version="v1"))
         if not chunks:
             raise ValueError("No readable text was found. This browser demo does not run OCR.")
@@ -91,7 +109,7 @@ class PdfSession:
                     matches[chunk.key] = lines[0]
         distinct = set(matches.values())
         if len(distinct) != 1:
-            return {"answer": None}
+            return self.overview(question) if _OVERVIEW.match(question) else {"answer": None}
 
         def choose(*, system_rule, question, evidence):
             return [{"evidence_id": entry["evidence_id"], "quote": matches[entry["evidence_id"]]}
@@ -104,6 +122,45 @@ class PdfSession:
         page = self.chunks[claim.evidence_id].citation.page
         return {"answer": claim.quote, "page": page, "version": self.source.version,
                 "citation": f"/citations/{self.source.version}/{claim.evidence_id}"}
+
+    def overview(self, question):
+        """Return a few directly cited source lines; never generate an unexplained summary."""
+        keywords = terms(question) - _OVERVIEW_FILLER
+        if not keywords:
+            return {"answer": None}
+        ranked = []
+        for chunk in self.chunks.values():
+            for line in chunk.text.splitlines():
+                if len(line.strip()) < 26:
+                    continue
+                hits = keywords & terms(line)
+                if hits:
+                    score = 10 * len(hits) + 2 * bool(_APPLICABILITY.search(line))
+                    quote = line.strip()[:450].rstrip()
+                    ranked.append((score, chunk.citation.page, chunk.ordinal, chunk, quote))
+        picks, seen_pages, seen_text = {}, set(), set()
+        for _, page, _, chunk, quote in sorted(ranked, key=lambda item: (-item[0], item[1], item[2])):
+            if page in seen_pages or quote in seen_text or chunk.key in picks:
+                continue
+            picks[chunk.key] = (chunk, quote)
+            seen_pages.add(page)
+            seen_text.add(quote)
+            if len(picks) == 4:
+                break
+        if not picks:
+            return {"answer": None}
+
+        def choose(*, system_rule, question, evidence):
+            return [{"evidence_id": e["evidence_id"], "quote": picks[e["evidence_id"]][1]} for e in evidence]
+
+        grounded = answer(question, (item[0] for item in picks.values()), authorize=self.scope,
+                          choose_quotes=choose, max_chars=16000)
+        if grounded.abstained:
+            return {"answer": None}
+        version = self.source.version
+        files = [{"quote": claim.quote, "page": picks[claim.evidence_id][0].citation.page,
+                  "citation": f"/citations/{version}/{claim.evidence_id}"} for claim in grounded.claims]
+        return {"answer": "Related excerpts from your PDF", "version": version, "excerpts": files}
 
     def open_citation(self, version, key):
         if not self.source or version != self.source.version:
@@ -130,11 +187,12 @@ _HOME = html_page("Foundry PDF demo", """<main><h1>Foundry PDF demo</h1>
 <p id="status" role="status">No PDF uploaded</p></section>
 <section><h2>Ask</h2><form id="ask"><label for="question">Question</label>
 <input id="question" maxlength="1000" required><button id="ask-button" disabled>Ask</button></form>
-<p id="answer" role="status"></p><a id="citation" hidden></a></section>
+<p id="answer" role="status"></p><a id="citation" hidden></a><ul id="excerpts"></ul></section>
 </main><script src="/app.js" defer></script>""")
 
 _SCRIPT = r"""const select = (id) => document.getElementById(id);
-const askButton = select("ask-button"), link = select("citation");
+const askButton = select("ask-button"), link = select("citation"), excerpts = select("excerpts");
+const allowedLink = new RegExp("^/citations/[a-f0-9]{64}/[a-f0-9]{64}$");
 let hasSource = false;
 let sourceLabel = "";
 function ready(result) {
@@ -157,6 +215,7 @@ select("upload").addEventListener("submit", async (event) => {
   button.disabled = true;
   askButton.disabled = true;
   link.hidden = true;
+  excerpts.replaceChildren();
   select("answer").textContent = "";
   select("status").textContent = "Processing PDF…";
   try {
@@ -173,11 +232,22 @@ select("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
   askButton.disabled = true;
   link.hidden = true;
+  excerpts.replaceChildren();
   select("answer").textContent = "";
   try {
     const result = await send("/ask", "application/json", JSON.stringify({question: select("question").value}));
     select("answer").textContent = result.answer || "Insufficient evidence.";
-    if (result.citation && new RegExp("^/citations/[a-f0-9]{64}/[a-f0-9]{64}$").test(result.citation)) {
+    for (const entry of result.excerpts || []) {
+      if (!allowedLink.test(entry.citation)) continue;
+      const item = document.createElement("li");
+      item.append(document.createTextNode(entry.quote + " "));
+      const reference = document.createElement("a");
+      reference.href = entry.citation;
+      reference.textContent = "Page " + entry.page;
+      item.append(reference);
+      excerpts.append(item);
+    }
+    if (result.citation && allowedLink.test(result.citation)) {
       link.href = result.citation;
       link.textContent = "Open citation · page " + result.page;
       link.hidden = false;
