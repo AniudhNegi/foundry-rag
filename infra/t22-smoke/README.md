@@ -1,6 +1,6 @@
 # T22 synthetic private data and messaging preflight
 
-This default-off template is not a complete deployment. Its two conditional
+This default-off template is not a complete deployment. Its three conditional
 modules create only disposable test resources in UK South. The messaging
 module references the test storage, VNet, and worker identity from the data
 module; it does not accept externally supplied resources.
@@ -24,8 +24,8 @@ module; it does not accept externally supplied resources.
   Private Link and private DNS.
 
 Offline validation checks the compiled default-off gates, network policies
-and role scopes. Before provisioning, still integrate the API/worker runtime,
-synthetic sign-in and fixture bootstrap, and a verified teardown deadline.
+and role scopes. Before provisioning, still verify a private browser path,
+synthetic sign-in, fixture bootstrap and the teardown deadline.
 Do not run this partial template in Azure: expiry tags do not delete
 resources automatically.
 
@@ -60,3 +60,19 @@ docker run --rm -i --network none --read-only --entrypoint python foundry-t22:te
 
 A deployable registry location, Container Apps wiring, and actual
 Entra sign-in remain separate from the offline image check.
+
+## Temporary Azure runtime (not deployed)
+
+The default-off runtime module pins the verified public synthetic image by
+digest. It uses an internal, VNet-integrated Consumption environment. The
+API accepts HTTPS ingress only within that environment, deliberately omits
+the developer token-entry page, and retains its existing delegated token
+checks. The worker has no ingress. Both are fixed to one small replica with
+separate managed identities. Inference access is scoped to the existing
+Foundry resource, and the environment uses Azure Monitor for logs. No shared
+credentials, new registry or Azure billing changes are included.
+
+Still required: a private way to reach the API from the test browser, the
+test Entra app IDs and grants, Search index and Cosmos fixture bootstrap, and
+a verified teardown mechanism. This template does not establish any of those
+or complete T22 live acceptance.
