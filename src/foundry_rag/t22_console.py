@@ -25,6 +25,18 @@ except Exception:
 """
 
 
+def start_shell(connection, command):
+    for _ in range(64):
+        frame = connection.recv()
+        if not isinstance(frame, bytes) or not frame or frame[0] == 2:
+            raise OSError("console connection failed")
+        if frame[0] == 1 and b"Successfully connected to container:" in frame:
+            connection.send(b'\x00\x04{"Width":120,"Height":30}')
+            connection.send(b"\x00\x00" + command.encode())
+            return
+    raise OSError("console connection not ready")
+
+
 def socket_factory(host, worker):
     # Use the already authenticated local Azure CLI context. No client secret or second image.
     from azure.cli.core import get_default_cli
@@ -46,7 +58,11 @@ def socket_factory(host, worker):
     connection._socket.settimeout(30)
     program = _REMOTE.replace("HOST", repr(host))
     command = "stty -echo; exec python -u -c " + shlex.quote(program) + "\n"
-    connection.send(b"\x00\x00" + command.encode())
+    try:
+        start_shell(connection, command)
+    except BaseException:
+        connection.disconnect()
+        raise
     return connection
 
 
@@ -64,6 +80,8 @@ class ConsoleConnection:
             frame = self.socket.recv()
             if not isinstance(frame, bytes) or not frame:
                 raise OSError("console closed")
+            if frame[0] == 1:
+                continue
             if frame[:2] != b"\x00\x01":
                 raise OSError("unexpected console channel")
             output.extend(frame[2:])

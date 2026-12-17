@@ -5,17 +5,37 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from foundry_rag.t22_console import ConsoleConnection
+from foundry_rag.t22_console import ConsoleConnection, start_shell
 
 
 class ConsoleTests(unittest.TestCase):
     host = "fdrt22-mock22-api.test.uksouth.azurecontainerapps.io"
     worker = "fdrt22-mock22-worker"
 
+    def test_shell_command_waits_for_connected_event(self):
+        connection = Mock()
+        events = []
+        frames = iter([b"\x01Connecting...", b"\x01Successfully connected to container: worker"])
+        def receive():
+            events.append("receive")
+            return next(frames)
+        connection.recv.side_effect = receive
+        connection.send.side_effect = lambda _: events.append("send")
+        start_shell(connection, "public command\n")
+        self.assertEqual(events, ["receive", "receive", "send", "send"])
+        self.assertEqual(connection.send.call_args.args[0], b"\x00\x00public command\n")
+
+    def test_connection_failure_sends_no_command(self):
+        connection = Mock()
+        connection.recv.return_value = b"\x02connection denied"
+        with self.assertRaises(OSError):
+            start_shell(connection, "public command")
+        connection.send.assert_not_called()
+
     def test_transport_waits_for_ready_and_returns_bounded_response(self):
         socket = Mock()
         response = json.dumps({"status": 200, "body": base64.b64encode(b'{"status":"ready"}').decode()}).encode()
-        socket.recv.side_effect = [b"\x00\x01startup\n", b"\x00\x01T22READY\n", b"\x00\x01" + response + b"\n"]
+        socket.recv.side_effect = [b"\x01console information", b"\x00\x01startup\n", b"\x00\x01T22READY\n", b"\x00\x01" + response + b"\n"]
         relay = ConsoleConnection(self.host, self.worker, connect=lambda *_: socket)
         relay.request("GET", "/v1/collections/synthetic-t22/sources/source/status",
                       headers={"Authorization": "Bearer synthetic"})
