@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T21, offline citation contract).** Protected answers carry server-derived locators and source versions alongside verified quotes. API tests cover page 63 and suppression of an answer and preview when the evidence leaves the publication manifest. Browser integration is next (T22); live workbook acceptance and free-form generation remain open.
+**Current handoff (T22, local developer web checkpoint).** [Sources and Ask](LOCAL_DEVELOPMENT.md#t22-protected-developer-browser) exercise the protected upload, readiness, answer, and exact citation contracts through an opt-in loopback UI with a synthetic browser script fixture. Live Entra sign-in, real Blob CORS, queued ingestion and private workbook browser sign-off remain open. No Azure calls were made during this slice.
+
+**Earlier handoff (T21, offline citation contract).** Protected answers carry server-derived locators and source versions alongside verified quotes. API tests cover page 63 and suppression of an answer and preview when the evidence leaves the publication manifest. Browser integration is next (T22); live workbook acceptance and free-form generation remain open.
 
 **Earlier handoff (T20, offline API integration).** [The reranker boundary](LOCAL_RERANK.md) is wired into protected document queries when a scorer is supplied by the host. Tests use synthetic scores and verify published-only input, redacted timeout, and revocation before answering. An actual hosted scorer and live performance are unverified. Next: T21 grounded answer behavior, then the T22 browser flow.
 

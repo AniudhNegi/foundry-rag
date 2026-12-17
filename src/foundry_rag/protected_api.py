@@ -11,7 +11,7 @@ from .entra_api import EntraAccessTokens, document_app
 from .source_access import CosmosSourceAccess
 
 
-def from_settings(settings, *, reranker=None):
+def from_settings(settings, *, reranker=None, developer_ui=False):
     def token(resource):
         return container_apps_token_provider(settings, resource=resource)
 
@@ -31,17 +31,22 @@ def from_settings(settings, *, reranker=None):
                         open_catalog=access.open_catalog, can_read=access.can_read,
                         search=search, blob=blob, models=models, reranker=reranker)
 
-    if "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
-        return reader
-    from .blob_ingress import enrollments, upload_routes
-    from .ingestion_worker import blob_service
+    if "FOUNDRY_INPUT_ENROLLMENTS" in settings:
+        from .blob_ingress import enrollments, upload_routes
+        from .ingestion_worker import blob_service
 
-    writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
-                                settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
-    return upload_routes(reader, writers, access, blob_service(settings),
-                         enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
+        writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
+                                    settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
+        reader = upload_routes(reader, writers, access, blob_service(settings),
+                               enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
+    if developer_ui:
+        from .browser_flow import browser_flow
+        return browser_flow(reader)
+    return reader
 
 
 if __name__ == "__main__":
-    with make_server("127.0.0.1", int(os.environ.get("FOUNDRY_API_PORT", "8000")), from_settings(os.environ)) as server:
+    app = from_settings(os.environ, developer_ui=os.environ.get("FOUNDRY_LOCAL_BROWSER") == "1")
+    port = int(os.environ.get("FOUNDRY_API_PORT", "8000"))
+    with make_server("127.0.0.1", port, app) as server:
         server.serve_forever()
