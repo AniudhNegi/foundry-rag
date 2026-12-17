@@ -55,10 +55,18 @@ class CosmosSourceAccess:
 
     def status(self, principal, collection, source):
         row = self._authorized(principal, collection, source)
-        return row["status"] if row else None
+        if row is None:
+            return None
+        if row["status"] != JobState.QUEUED.value:
+            return row["status"]
+        catalog = self.open_catalog(principal.tenant_id, collection, source)
+        manifest = catalog.active_manifest() if catalog is not None else None
+        if manifest is not None and manifest[0].access_policy_id == row["policy"]:
+            return JobState.READY.value
+        return row["status"]
 
     def allowed(self, principal, collection, source):
-        return self.status(principal, collection, source) is not None
+        return self._authorized(principal, collection, source) is not None
 
     def can_read(self, principal, collection, version):
         if version.tenant_id != principal.tenant_id:

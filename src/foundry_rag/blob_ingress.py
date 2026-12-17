@@ -128,11 +128,12 @@ def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=Fal
 
 
 class BlobDiscovery:
-    def __init__(self, service, entries, store, pipeline):
+    def __init__(self, service, entries, store, pipeline, *, process=None):
         require_text(pipeline, "pipeline version")
         self.container = service.get_container_client("inputs")
         self.account = service.account_name
         self.entries, self.store, self.pipeline = entries, store, pipeline
+        self.process = process
 
     def record(self, entry, blob):
         if not blob.version_id or not blob.etag:
@@ -154,6 +155,8 @@ class BlobDiscovery:
         saved = self.store.create("jobs", {**job, "status": "queued", "ttl": -1})
         if any(saved.get(k) != v for k, v in job.items()):
             raise CatalogError("conflicting ingestion job")
+        if self.process is not None:
+            self.process(entry, job)
 
     def inventory(self):
         for entry in self.entries:

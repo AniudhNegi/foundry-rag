@@ -86,3 +86,16 @@ Local acceptance uses Azurite 3.38.0 over loopback HTTPS with versioning,
 signed synthetic API tokens, and local Cosmos and queue fixtures. With
 `azurite-blob` and `openssl` on PATH, run
 `PYTHONPATH=src python -m unittest discover -s tests -p test_blob_ingress.py -v`.
+
+## Opt-in private PDF publication
+
+Set \`FOUNDRY_PROCESS_PRIVATE_PDF=1\` on a worker inside the approved private
+network to publish browser-profile uploads after recording their durable
+job reference. The worker uses the registered input container, exact
+Blob version and ETag, a bounded text-layer PDF parser, and the existing
+guarded Search/Cosmos publication path. A repeat after commit avoids
+downloading or publishing again. The API reports Ready only once the
+queued source has a valid active publication for its policy. Unsupported
+sources stay on the existing job-reference path. Live automatic replay,
+failed-job management, scanned PDFs, and deployed permissions are outside
+this offline checkpoint.

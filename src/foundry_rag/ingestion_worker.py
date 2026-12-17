@@ -45,8 +45,12 @@ def main(argv=None):
     access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"],
                                container_apps_token_provider(settings, resource="https://cosmos.azure.com"))
     with blob_service(settings) as service:
+        process = None
+        if settings.get("FOUNDRY_PROCESS_PRIVATE_PDF") == "1":
+            from .pdf_ingestion import private_pdf_processor
+            process = private_pdf_processor(settings, service, access)
         discovery = BlobDiscovery(service, enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
-                                  CosmosIngressStore(access), settings["FOUNDRY_PIPELINE_VERSION"])
+                                  CosmosIngressStore(access), settings["FOUNDRY_PIPELINE_VERSION"], process=process)
         if args.operation == "inventory":
             discovery.inventory()
             return

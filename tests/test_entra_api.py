@@ -329,6 +329,13 @@ class EntraApiTests(TestCase):
         self.blob.read = revoke_while_reading
         self.assertEqual(self.request(token, PATH_INFO=path), ("404 Not Found", {"error": "source_not_found"}))
 
+    def test_queued_source_becomes_ready_only_from_authoritative_publication(self):
+        _, binding = self.cosmos_routes()
+        binding["status"] = "queued"
+        self.assertEqual(self.request(self.token()), ("200 OK", {"source": "guide", "status": "ready"}))
+        binding["status"] = "failed"
+        self.assertEqual(self.request(self.token()), ("200 OK", {"source": "guide", "status": "failed"}))
+
     def test_host_denies_wrong_binding_policy_or_reader_before_disclosing_evidence(self):
         grant, binding = self.cosmos_routes()
         token = self.token()
