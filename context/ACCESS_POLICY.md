@@ -39,7 +39,38 @@ server-owned tenant/collection/source binding and a current version ACL.
 Answers expose exact verified quotes and relative citation URLs, not storage
 URLs or arbitrary generated text. Citation opens reauthorize and return
 the exact version and locator plus the derived text as JSON. The protected
-routes are mountable but not deployed. The hosting process must supply the
-authoritative policy and status/binding functions.
+routes are wired by the query host described below.
 
 [Microsoft guidance on token claims](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation)
+
+## Protected API host
+
+`foundry_rag.protected_api.from_settings(os.environ)` constructs the WSGI
+application for a query workload. For a loopback check, run
+`PYTHONPATH=src python -m foundry_rag.protected_api` with the Entra requirements
+installed. The module accepts the following server settings.
+
+| Settings | Purpose |
+|---|---|
+| `ENTRA_TENANT_ID`, `ENTRA_API_CLIENT_ID`, `ENTRA_ALLOWED_CLIENT_IDS` | Tenant, API audience, and comma-separated delegated client application IDs. The access token requires the `Sources.Read` scope. |
+| `AZURE_CLIENT_ID`, `IDENTITY_ENDPOINT`, `IDENTITY_HEADER` | Query identity and the Container Apps platform identity endpoint. Keep the platform header private. |
+| `FOUNDRY_COSMOS_ENDPOINT`, `FOUNDRY_BLOB_ENDPOINT` | Account endpoints for the operational catalog and version-pinned previews in the derived container. |
+| `FOUNDRY_SEARCH_ENDPOINT`, `FOUNDRY_SEARCH_INDEX`, `FOUNDRY_EMBEDDING_VERSION` | Search endpoint, index and indexed embedding version. |
+| `FOUNDRY_OPENAI_ENDPOINT`, `FOUNDRY_EMBEDDING_DEPLOYMENT`, `FOUNDRY_ANSWER_DEPLOYMENT`, `FOUNDRY_EMBEDDING_DIMENSIONS` | Model deployments and index dimensions. Dimensions default to 1536. |
+
+The API makes strongly consistent point reads in `foundry-operations/sources`.
+In both record types, set `id` and `sourceKey` to the same digest using
+`foundry_rag.contracts.digest` and the arguments below.
+
+| Record | Digest arguments, in order | Fields owned by the control plane |
+|---|---|---|
+| Effective reader grant | `"reader", tenant, collection, subject` | `tenant`, `collection`, `subject` (Entra object ID), `policies` (list of explicit permitted source policy IDs) |
+| Registered source | `"source", tenant, source` | `tenant`, `collection`, `source`, `policy`, `status` (current ingestion job state or revoked) |
+
+The source ID belongs to one collection per tenant. A published version
+must carry the current source policy ID. Removing a grant or recording a
+revoked source denies access on the next authorization check. The query host
+only reads these records. A trusted enrollment process must maintain grants
+and propagate membership removals. T15 ingestion must maintain source records.
+The offline tests use synthetic records and provider responses. Live identity
+enrollment and the authenticated browser upload remain open.

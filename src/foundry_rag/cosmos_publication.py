@@ -40,6 +40,24 @@ def _request(method, url, headers, data):
         raise CatalogError("Cosmos publication request failed") from None
 
 
+def cosmos_headers(get_token, partition, *, strong):
+    try:
+        token = get_token()
+    except Exception:
+        raise CatalogError("Could not acquire an Entra token for Cosmos") from None
+    if (not isinstance(token, str) or not token.isascii() or not token
+            or any(ord(ch) < 33 or ord(ch) == 127 for ch in token)):
+        raise CatalogError("Cosmos Entra token is missing or invalid")
+    headers = {
+        "Authorization": quote(f"type=aad&ver=1.0&sig={token}", safe=""),
+        "x-ms-date": formatdate(usegmt=True), "x-ms-version": "2018-12-31",
+        "x-ms-documentdb-partitionkey": json.dumps([partition]),
+    }
+    if strong:
+        headers["x-ms-consistency-level"] = "Strong"
+    return headers
+
+
 def _source(source):
     return {"tenant_id": source.tenant_id, "source_id": source.source_id,
             "version": source.version, "access_policy_id": source.access_policy_id,
@@ -74,20 +92,7 @@ class CosmosPublicationCatalog:
         self.get_token, self.request = get_token, request
 
     def _call(self, method, *, payload=None, etag=None):
-        try:
-            token = self.get_token()
-        except Exception:
-            raise CatalogError("Could not acquire an Entra token for Cosmos") from None
-        if (not isinstance(token, str) or not token.isascii() or not token
-                or any(ord(ch) < 33 or ord(ch) == 127 for ch in token)):
-            raise CatalogError("Cosmos Entra token is missing or invalid")
-        headers = {
-            "Authorization": quote(f"type=aad&ver=1.0&sig={token}", safe=""),
-            "x-ms-date": formatdate(usegmt=True), "x-ms-version": "2018-12-31",
-            "x-ms-documentdb-partitionkey": json.dumps([self.key]),
-        }
-        if method == "GET":
-            headers["x-ms-consistency-level"] = "Strong"
+        headers = cosmos_headers(self.get_token, self.key, strong=method == "GET")
         if etag is not None:
             headers["If-Match"] = etag
         data = None

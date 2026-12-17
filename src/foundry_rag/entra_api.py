@@ -10,6 +10,7 @@ import jwt
 from .azure_blob import BlobError
 from .azure_models import FoundryError
 from .azure_search import SearchError
+from .contracts import JobState
 from .cosmos_publication import CatalogError
 from .document_flow import DocumentQuery
 
@@ -17,7 +18,7 @@ _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]
 _SOURCE = r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/"
 _ROUTE = re.compile(_SOURCE + "status")
 _QUERY_ROUTE = re.compile(_SOURCE + r"(answer|citations/([0-9a-f]{64}))")
-_STATES = {"queued", "extracting", "indexing", "ready", "failed", "revoked"}
+_STATES = {state.value for state in JobState} | {"revoked"}
 _MAX_BODY = 16_384
 _JSON_HEADERS = (("Content-Type", "application/json"), ("Cache-Control", "no-store"),
                  ("X-Content-Type-Options", "nosniff"))
@@ -102,11 +103,14 @@ def status_app(tokens, *, allowed, load):
                 headers.append(("WWW-Authenticate", "Bearer"))
             else:
                 collection, source = route.groups()
-                if allowed(principal, collection, source) is True:
-                    state = load(principal, collection, source)
-                    if (isinstance(state, str) and state in _STATES
-                            and allowed(principal, collection, source) is True):
-                        status, result = "200 OK", {"source": source, "status": state}
+                try:
+                    if allowed(principal, collection, source) is True:
+                        state = load(principal, collection, source)
+                        if (isinstance(state, str) and state in _STATES
+                                and allowed(principal, collection, source) is True):
+                            status, result = "200 OK", {"source": source, "status": state}
+                except CatalogError:
+                    status, result = "503 Service Unavailable", {"error": "source_unavailable"}
         start_response(status, headers)
         return [json.dumps(result).encode("utf-8")]
 

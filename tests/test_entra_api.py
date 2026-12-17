@@ -1,14 +1,18 @@
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from io import BytesIO
 import json
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import patch
 from wsgiref.util import setup_testing_defaults
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 
-from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion
+from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest
+from foundry_rag import protected_api
+from foundry_rag.source_access import CosmosSourceAccess
 from foundry_rag.entra_api import EntraAccessTokens, document_app, status_app
 
 
@@ -186,3 +190,103 @@ class EntraApiTests(TestCase):
                      b'{"question":"\ud800"}', b'{"question":"' + b'x' * 17_000 + b'"}'):
             self.assertEqual(self.post_question(token, body)[0], "400 Bad Request")
         self.assertFalse(self.opened)
+
+    def cosmos_routes(self):
+        self.document_routes()
+        grant = digest("reader", self.tenant, "manuals", self.owner)
+        source = digest("source", self.tenant, "guide")
+        published = digest(self.tenant, "guide")
+        citation = self.chunk.citation.key
+        common = {"tenant": self.tenant, "collection": "manuals"}
+        records = {
+            ("sources", grant): {**common, "subject": self.owner, "policies": ["reader"]},
+            ("sources", source): {**common, "source": "guide", "policy": "reader", "status": "ready"},
+            ("publication", published): {
+                "_etag": '"v1"', "revoked": False, "staged": None,
+                "active": {"source": {"tenant_id": self.tenant, "source_id": "guide", "version": "v1",
+                                      "access_policy_id": "reader", "modality": "pdf"},
+                           "embeddingVersion": "fixture", "manifestIds": [self.chunk.key],
+                           "previews": {citation: {"citation_key": citation, "container": "derived",
+                                                   "name": "fixture.txt", "version_id": "2026-01-01T00:00:00Z",
+                                                   "etag": '"v1"', "offset": 0, "length": len(self.chunk.text)}}},
+            },
+        }
+        self.cosmos_reads = []
+
+        def request(method, url, headers, data):
+            key, = json.loads(headers["x-ms-documentdb-partitionkey"])
+            container = url.split("/")[-3]
+            self.assertEqual(url, f"https://fixture.documents.azure.com/dbs/foundry-operations/colls/{container}/docs/{key}")
+            self.assertEqual((method, data, headers["x-ms-consistency-level"]), ("GET", None, "Strong"))
+            self.cosmos_reads.append(container)
+            row = records.get((container, key))
+            return (404, None) if row is None else (200, {"id": key, "sourceKey": key, **row})
+
+        settings = {"ENTRA_TENANT_ID": self.tenant, "ENTRA_API_CLIENT_ID": self.audience,
+                    "ENTRA_ALLOWED_CLIENT_IDS": self.caller, "FOUNDRY_EMBEDDING_DIMENSIONS": "2",
+                    "FOUNDRY_SEARCH_ENDPOINT": "https://fixture.search.windows.net", "FOUNDRY_SEARCH_INDEX": "fixture",
+                    "FOUNDRY_OPENAI_ENDPOINT": "https://fixture.openai.azure.com", "FOUNDRY_EMBEDDING_VERSION": "fixture",
+                    "FOUNDRY_EMBEDDING_DEPLOYMENT": "embed", "FOUNDRY_ANSWER_DEPLOYMENT": "answer",
+                    "FOUNDRY_BLOB_ENDPOINT": "https://fixture.blob.core.windows.net",
+                    "FOUNDRY_COSMOS_ENDPOINT": "https://fixture.documents.azure.com"}
+        with (patch.object(protected_api, "AzureSearch", return_value=self.search),
+              patch.object(protected_api, "FoundryModels", return_value=self.models),
+              patch.object(protected_api, "AzureBlob", return_value=self.blob),
+              patch.object(protected_api, "CosmosSourceAccess", partial(CosmosSourceAccess, request=request)),
+              patch.object(protected_api, "container_apps_token_provider", return_value=lambda: "fixture")):
+            self.app = protected_api.from_settings(settings)
+        jwks = patch.object(jwt.PyJWKClient, "get_signing_key_from_jwt",
+                            return_value=SimpleNamespace(key=self.key.public_key()))
+        jwks.start()
+        self.addCleanup(jwks.stop)
+        return records[("sources", grant)], records[("sources", source)]
+
+    def test_host_reads_authoritative_inventory_and_suppresses_revoked_preview(self):
+        grant, binding = self.cosmos_routes()
+        token = self.token()
+        self.assertEqual(self.request(token), ("200 OK", {"source": "guide", "status": "ready"}))
+        status, answer = self.post_question(token)
+        self.assertEqual(status, "200 OK")
+        claim, = answer["claims"]
+        self.assertEqual(claim["quote"], self.chunk.text)
+        path = claim["citation_url"]
+        self.assertEqual(self.request(token, PATH_INFO=path)[1],
+                         {"text": self.chunk.text, "locator": {"page": 63}, "version": "v1"})
+        binding["status"] = "revoked"
+        self.assertEqual(self.request(token, PATH_INFO=path)[0], "404 Not Found")
+        self.assertEqual(len(self.reads), 1)
+        binding["status"] = "ready"
+
+        def revoke_while_reading(target):
+            grant["policies"].clear()
+            return self.chunk.text.encode()
+
+        self.blob.read = revoke_while_reading
+        self.assertEqual(self.request(token, PATH_INFO=path), ("404 Not Found", {"error": "source_not_found"}))
+
+    def test_host_denies_wrong_binding_policy_or_reader_before_disclosing_evidence(self):
+        grant, binding = self.cosmos_routes()
+        token = self.token()
+        denied = ("404 Not Found", {"error": "source_not_found"})
+        self.assertEqual(self.post_question(self.token(oid=self.outsider, groups=["reader"])), denied)
+        self.assertEqual(self.request(token, PATH_INFO=self.base.replace("manuals", "other") + "/status"), denied)
+        for field, wrong in (("tenant", self.outsider), ("source", "other"), ("policy", "private"),
+                             ("collection", "other"), ("status", "deleted")):
+            previous, binding[field] = binding[field], wrong
+            self.assertEqual(self.post_question(token), denied)
+            binding[field] = previous
+        self.assertNotIn("publication", self.cosmos_reads)
+        self.assertFalse(self.calls)
+        binding["policy"] = "new"
+        grant["policies"] = ["new"]
+        self.assertEqual(self.post_question(token), ("200 OK", {"abstained": True, "claims": []}))
+        self.assertEqual(self.request(token, PATH_INFO=self.base + "/citations/" + self.chunk.key), denied)
+        self.assertFalse(self.reads)
+
+    def test_host_returns_redacted_unavailable_for_unverifiable_inventory(self):
+        _, binding = self.cosmos_routes()
+        binding["sourceKey"] = "invalid"
+        expected = ("503 Service Unavailable", {"error": "source_unavailable"})
+        self.assertEqual(self.request(self.token()), expected)
+        self.assertEqual(self.post_question(self.token()), expected)
+        self.assertFalse(self.calls)

@@ -1,0 +1,37 @@
+"""Compose the authenticated document API with managed-identity Azure readers."""
+
+import os
+from wsgiref.simple_server import make_server
+
+from .azure_blob import AzureBlob
+from .azure_demo import container_apps_token_provider
+from .azure_models import FoundryConfig, FoundryModels
+from .azure_search import AzureSearch, SearchConfig
+from .entra_api import EntraAccessTokens, document_app
+from .source_access import CosmosSourceAccess
+
+
+def from_settings(settings):
+    def token(resource):
+        return container_apps_token_provider(settings, resource=resource)
+
+    tokens = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
+                               settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","))
+    access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"], token("https://cosmos.azure.com"))
+    dimensions = int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536"))
+    search = AzureSearch(SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
+                                      dimensions, settings["FOUNDRY_EMBEDDING_VERSION"]),
+                         token("https://search.azure.com"))
+    models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
+                                         settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
+                                         settings["FOUNDRY_ANSWER_DEPLOYMENT"], dimensions),
+                           token("https://ai.azure.com"))
+    blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived"}), token("https://storage.azure.com/"))
+    return document_app(tokens, allowed=access.allowed, load_status=access.status,
+                        open_catalog=access.open_catalog, can_read=access.can_read,
+                        search=search, blob=blob, models=models)
+
+
+if __name__ == "__main__":
+    with make_server("127.0.0.1", int(os.environ.get("FOUNDRY_API_PORT", "8000")), from_settings(os.environ)) as server:
+        server.serve_forever()
