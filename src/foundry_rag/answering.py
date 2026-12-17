@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from .contracts import Citation
 from .retrieval import Scope
 
 SYSTEM_RULE = (
@@ -15,6 +16,7 @@ SYSTEM_RULE = (
 class Claim:
     evidence_id: str
     quote: str
+    citation: Citation
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,7 @@ def answer(query, candidates, *, authorize, choose_quotes, max_chars=12000, max_
         chunk = evidence.get(key)
         if chunk is None or not current.permits(chunk) or quote not in chunk.text:
             return Answer()
-        claim = Claim(key, quote)
+        claim = Claim(key, quote, chunk.citation)
         if claim not in claims:
             claims.append(claim)
     return Answer(tuple(claims))

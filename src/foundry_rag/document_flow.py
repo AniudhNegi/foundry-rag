@@ -77,7 +77,14 @@ class DocumentQuery:
             scope, ids = self._snapshot()
             eligible = [item.chunk for item in ordered
                         if item.chunk.key in ids and scope.permits(item.chunk)]
-        return answer(question, eligible, authorize=self._scope, choose_quotes=self.models.choose_quotes)
+        result = answer(question, eligible, authorize=self._scope, choose_quotes=self.models.choose_quotes)
+        if result.abstained:
+            return result
+        scope, ids = self._snapshot()
+        current = {chunk.key for chunk in eligible if chunk.key in ids and scope.permits(chunk)}
+        if not all(claim.evidence_id in current for claim in result.claims):
+            return Answer()
+        return result
 
     def resolve(self, evidence_id):
         def metadata(key):

@@ -137,6 +137,12 @@ def _question(environ):
     return question.strip()
 
 
+def _citation_location(citation):
+    locator = {f.name: value for f in fields(citation) if f.name != "source"
+               and (value := getattr(citation, f.name)) is not None}
+    return {"locator": locator, "version": citation.source.version}
+
+
 def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None):
     """Serve status, answers and previews through one tenant-bound API.
 
@@ -193,14 +199,13 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
                     return missing()
                 base = f"/v1/collections/{collection}/sources/{source}/citations/"
                 return send("200 OK", {"abstained": answer.abstained, "claims": [
-                    {"quote": claim.quote, "citation_url": base + claim.evidence_id} for claim in answer.claims
+                    {"quote": claim.quote, "citation_url": base + claim.evidence_id,
+                     **_citation_location(claim.citation)} for claim in answer.claims
                 ]})
             preview = query.resolve(evidence_id)
             if preview is None or not read_version(preview.citation.source):
                 return missing()
-            locator = {f.name: value for f in fields(preview.citation) if f.name != "source"
-                       and (value := getattr(preview.citation, f.name)) is not None}
-            return send("200 OK", {"locator": locator, "version": preview.citation.source.version,
+            return send("200 OK", {**_citation_location(preview.citation),
                                    "text": preview.content.decode("utf-8")})
         except RerankUnavailable:
             return send("503 Service Unavailable", {"error": "rerank_unavailable"})

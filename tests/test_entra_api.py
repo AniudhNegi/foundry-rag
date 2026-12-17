@@ -95,11 +95,12 @@ class EntraApiTests(TestCase):
         self.chunk = Chunk(Citation(self.source, page=63), 0, "Document D | 1.29", "fixture", "v1")
         self.opened, self.reads, self.calls = [], [], []
         self.version_access = True
+        self.published = True
 
         def open_catalog(tenant, collection, source):
             self.opened.append((tenant, collection, source))
             return SimpleNamespace(tenant_id=tenant, source_id=source,
-                                   active_manifest=lambda: (self.source, "fixture", {self.chunk.key}),
+                                   active_manifest=lambda: (self.source, "fixture", {self.chunk.key} if self.published else set()),
                                    lookup_preview=lambda _: "version-pinned-target")
 
         def retrieve(question, *, authorize, embed_query):
@@ -158,6 +159,20 @@ class EntraApiTests(TestCase):
                                   {"model_version": "synthetic-v1", "timeout_seconds": 2.0})])
         self.assertEqual(outcomes, [("rerank", "ok")])
 
+    def test_removed_evidence_never_returns_a_quote_or_citation(self):
+        self.document_routes()
+        original = self.models.choose_quotes
+
+        def retract(**kwargs):
+            self.published = False
+            return original(**kwargs)
+
+        self.models.choose_quotes = retract
+        self.assertEqual(self.post_question(self.token()), ("200 OK", {"abstained": True, "claims": []}))
+        self.assertEqual(self.request(self.token(), PATH_INFO=self.base + "/citations/" + self.chunk.key)[0],
+                         "404 Not Found")
+        self.assertFalse(self.reads)
+
     def test_reranker_timeout_is_a_redacted_error_and_skips_answer_model(self):
         outcomes = []
 
@@ -190,6 +205,7 @@ class EntraApiTests(TestCase):
         self.assertFalse(answer["abstained"])
         claim, = answer["claims"]
         self.assertEqual(claim["quote"], self.chunk.text)
+        self.assertEqual((claim["locator"], claim["version"]), ({"page": 63}, "v1"))
         self.assertEqual(self.request(token, PATH_INFO=claim["citation_url"]),
                          ("200 OK", {"locator": {"page": 63}, "version": "v1", "text": self.chunk.text}))
         self.assertEqual(self.opened, [(self.tenant, "manuals", "guide")] * 2)

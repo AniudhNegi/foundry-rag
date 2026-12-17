@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T20, offline API integration).** [The reranker boundary](LOCAL_RERANK.md) is wired into protected document queries when a scorer is supplied by the host. Tests use synthetic scores and verify published-only input, redacted timeout, and revocation before answering. An actual hosted scorer and live performance are unverified. Next: T21 grounded answer behavior, then the T22 browser flow.
+**Current handoff (T21, offline citation contract).** Protected answers carry server-derived locators and source versions alongside verified quotes. API tests cover page 63 and suppression of an answer and preview when the evidence leaves the publication manifest. Browser integration is next (T22); live workbook acceptance and free-form generation remain open.
+
+**Earlier handoff (T20, offline API integration).** [The reranker boundary](LOCAL_RERANK.md) is wired into protected document queries when a scorer is supplied by the host. Tests use synthetic scores and verify published-only input, redacted timeout, and revocation before answering. An actual hosted scorer and live performance are unverified. Next: T21 grounded answer behavior, then the T22 browser flow.
 
 **Earlier handoff (T19, local ranking checkpoint).** The [ranking report](LOCAL_RETRIEVAL.md#local-ranking-checkpoint) records BM25, dense, and fused IDs and first hit ranks through the Search adapter with synthetic transport. Exact identifier and paraphrase fixtures demonstrate complementary rankings; unauthorized and stale IDs never appear. No Azure calls. Live ranking quality and T20's hosted cross-encoder still need validation.
 
