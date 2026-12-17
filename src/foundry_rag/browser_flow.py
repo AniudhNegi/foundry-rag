@@ -1,6 +1,6 @@
 """Opt-in, loopback developer UI for the protected document routes."""
 
-from pathlib import Path
+from importlib.resources import files
 
 _HTML = b"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -37,7 +37,7 @@ _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")
 
 def browser_flow(api):
     """Mount the developer shell; API auth still controls every document request."""
-    script = Path(__file__).with_name("foundry_flow.js").read_bytes()
+    script = files(__package__).joinpath("foundry_flow.js").read_bytes()
     assets = {"/": ("text/html; charset=utf-8", _HTML),
               "/assets/foundry-flow.js": ("text/javascript; charset=utf-8", script)}
 

@@ -2,7 +2,9 @@
 
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 
-**Current handoff (T22 private data + messaging preflight, offline).** The [default-off test template](../infra/t22-smoke/README.md) composes private versioned Blob, Basic Search, Cosmos and Event Grid/Service Bus for one synthetic run, with distinct, scoped API and worker identities. Compiled and validated locally; no Azure deployment. Next: package the API and worker, configure test sign-in and bootstrap, and verify teardown before starting the approved window.
+**Current handoff (T22 runtime packaging, offline).** A deterministic source bundle from an exact Git tree exposes the API and worker commands and loads the browser JavaScript from inside the package. Next: wire artifact delivery and runtime into the temporary deployment, then validate Entra sign-in and teardown. No Azure deployment.
+
+**Earlier handoff (T22 private data + messaging preflight, offline).** The [default-off test template](../infra/t22-smoke/README.md) composes private versioned Blob, Basic Search, Cosmos and Event Grid/Service Bus for one synthetic run, with distinct, scoped API and worker identities. Compiled and validated locally; no Azure deployment. Next: package the API and worker, configure test sign-in and bootstrap, and verify teardown before starting the approved window.
 
 **Earlier handoff (T22 live readiness, queued PDF worker).** The opt-in worker reads only the registered, immutable Blob version of a browser PDF, extracts it, and publishes the complete search manifest. The protected status endpoint derives Ready from a committed publication. Local tests cover exact ETag/version, duplicate delivery after commit, and scope denial. Next: preflight gated Azure infrastructure and real Entra sign-in with a synthetic fixture. Nothing has been provisioned.
 
