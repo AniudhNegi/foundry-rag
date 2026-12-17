@@ -15,3 +15,19 @@ These are local process entry points, not a production server or readiness check
 ## Offline RAG smoke test
 
 From the repository root, run `PYTHONPATH=src python3 -m foundry_rag.demo`. The synthetic path runs block chunking, staging and publication, shared authorization filters, rank fusion, an injected scorer, literal citation validation and a preview. It yields `Document D | 1.29` and page 63. Use `--question "Unrelated question"` to test abstention and `--revoke-preview` to test a fresh access check. All providers and data in this demo are fixtures. It does not ingest the workbook, query Azure, call an LLM or expose an authenticated browser flow.
+
+## Synthetic query and citation API
+
+Start the loopback API with `PYTHONPATH=src python3 -m foundry_rag api`. Then:
+
+```sh
+curl -fsS http://127.0.0.1:8000/v1/demo/query \
+  -H 'Content-Type: application/json' \
+  -d '{"question":"What is the BM25 score for document D?"}'
+```
+
+Follow the returned relative `citation` URL on the same API to resolve the
+synthetic source and its physical page. Unsupported questions abstain.
+The routes expose public synthetic fixtures only. They do not accept local
+paths, identity claims, or real-source configuration. The hosted application
+will use separate authenticated routes and service-backed adapters.
