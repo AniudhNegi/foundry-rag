@@ -27,3 +27,12 @@ on success or failure, and verify the temporary resources are gone by tag
 and exact name. Never delete the project resource group or existing services.
 Verify the run ID in the Application Insights trace before marking T12
 live validation complete.
+
+The first UK South run verified the page-63 preview, the reader's HTTP 403
+for Search writes, and one trace in the existing Application Insights workspace.
+For teardown, use the supported foreground `az stack group delete` operation
+with `--action-on-unmanage deleteResources`; the installed CLI did not accept
+`--no-wait` for deletion. Wait for Azure to remove the automatically managed
+Container Apps resource group as well as the named deployment stack and tagged
+project resources. Do not manually delete the provider-managed resource group
+while the environment is being removed.
