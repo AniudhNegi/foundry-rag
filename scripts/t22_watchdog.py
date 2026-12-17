@@ -109,7 +109,10 @@ def verify_permissions(run, rows, azure):
     for row in rows:
         parts = row["id"].split("/providers/")[-1].split("/")
         resource_type = "/".join([parts[0], *parts[1::2]])
-        actions.update((resource_type + "/read", resource_type + "/delete"))
+        actions.add(resource_type + "/read")
+        if not any(row["id"].casefold().startswith(parent["id"].casefold() + "/")
+                   for parent in rows if parent is not row):
+            actions.add(resource_type + "/delete")
     for action in actions:
         def matches(pattern):
             return fnmatchcase(action.casefold(), pattern.casefold())

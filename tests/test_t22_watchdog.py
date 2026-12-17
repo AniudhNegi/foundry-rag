@@ -78,6 +78,12 @@ class WatchdogTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.arm()
 
+    def test_parent_delete_covers_child_removed_with_parent(self):
+        parent = self.rows[0]
+        self.rows.append({"id": parent["id"] + "/fakeChildren/default", "apiVersion": "2024-05-01"})
+        self.azure.permissions[0]["notActions"] = ["*/fakeChildren/delete"]
+        self.arm()
+
     def test_existing_stack_cannot_be_adopted(self):
         self.azure.deploy()
         with self.assertRaises(ValueError):

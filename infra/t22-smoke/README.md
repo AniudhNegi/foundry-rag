@@ -131,8 +131,8 @@ requires an existing authorized identity in repository variables
 `T22_TEARDOWN_TENANT_ID` and `T22_TEARDOWN_CLIENT_ID`. That identity must trust
 `repo:AniudhNegi/foundry-rag:ref:refs/heads/main` with audience
 `api://AzureADTokenExchange`. Its effective resource-group permissions must
-include reading and deleting the reviewed resource types and deployment stack.
-Identity creation and Azure role grants require separate owner authorization.
+include reading the reviewed resource types and deleting their pinned parents and deployment stack. Child resources removed with a pinned parent need read permission.
+Identity creation and Azure role grants follow the owner-approved continuation scope.
 
 Before dispatching live mode, prepare a JSON manifest containing `run`
 (the serialized `t22_deadline.Run`) and `resources` (the exact reviewed list
