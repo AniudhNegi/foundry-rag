@@ -234,5 +234,5 @@ output workerIdentityId string = worker.id
 output apiClientId string = reader.properties.clientId
 output apiIdentityId string = reader.id
 output searchName string = search.name
-output cosmosEndpoint string = cosmos.properties.documentEndpoint
+output cosmosEndpoint string = 'https://${cosmos.name}.documents.azure.com'
 output apiPrincipalId string = reader.properties.principalId
