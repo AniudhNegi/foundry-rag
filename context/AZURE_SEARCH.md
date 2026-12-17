@@ -23,3 +23,20 @@ identity (read-only Search data access), and an embedding provider matching
 the active index version and dimensions. Synthetic tests exercise request
 and result contracts. Index writes, Blob-backed previews, provisioning and
 a live positive/negative permission test remain separate.
+
+### Worker publication port (offline)
+
+`AzureSearchPublisher` uses the existing Search REST API with a separate worker token
+callback. Bind it to a leased, staged source and a single trusted manifest. An
+`upload` sends a complete record under its deterministic ID; partial responses
+are checked per key, and replay skips successfully verified records. Readback
+is sorted by `id` (sortable in the current draft schema) and covers the entire
+source version. Unexpected IDs, different ACL or embedding metadata, truncated
+readback, and discrepancies in indexed text prevent activation. A delayed Search
+readback keeps the prior version active; the worker can retry later under its
+lease. The adapter does not provide the lease or the transactional publication
+store, which must atomically check the current revision and access policy before
+activating. Use a new staged version/index for embedding migration.
+
+REST references: [write](https://learn.microsoft.com/en-us/rest/api/searchservice/documents/?view=rest-searchservice-2025-09-01)
+and [verification reads](https://learn.microsoft.com/en-us/rest/api/searchservice/documents/search-post?view=rest-searchservice-2025-09-01).

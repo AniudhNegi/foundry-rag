@@ -21,7 +21,7 @@ def index_schema(name, dimensions):
         }
 
     fields = [
-        field("id", key=True, filterable=True),
+        field("id", key=True, filterable=True, sortable=True),
         *(field(name, filterable=True) for name in (
             "tenant_id", "source_id", "source_version", "source_key", "access_policy_id",
             "modality", "path", "commit", "embedding_version", "extractor_version",

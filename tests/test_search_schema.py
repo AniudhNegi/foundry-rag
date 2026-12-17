@@ -10,6 +10,7 @@ class SearchSchemaTests(unittest.TestCase):
         schema = index_schema("chunks-local-v1", 384)
         fields = {f["name"]: f for f in schema["fields"]}
         self.assertTrue(fields["id"]["key"])
+        self.assertTrue(fields["id"]["sortable"])
         for name in ("text", "title", "identifiers"):
             self.assertTrue(fields[name]["searchable"])
         for name in ("tenant_id", "source_version", "access_policy_id", "source_key", "modality"):

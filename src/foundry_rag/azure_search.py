@@ -97,13 +97,13 @@ def _decode(row, scope, version):
     return None
 
 
-class AzureSearch:
+class _SearchClient:
     def __init__(self, config, get_token, *, post_json=_post_json):
         self.config = config
         self.get_token = get_token
         self.post_json = post_json
 
-    def _fetch(self, body, scope, count):
+    def _request(self, action, body):
         try:
             token = self.get_token()
         except Exception:
@@ -112,8 +112,13 @@ class AzureSearch:
                 or any(ord(ch) < 33 or ord(ch) == 127 for ch in token)):
             raise SearchError("Search Entra token is missing or invalid")
         base = self.config.endpoint.rstrip("/")
-        url = f"{base}/indexes('{self.config.index}')/docs/search.post.search?api-version={_API}"
-        payload = self.post_json(url, body, token, 20)
+        url = f"{base}/indexes('{self.config.index}')/docs/{action}?api-version={_API}"
+        return self.post_json(url, body, token, 20)
+
+
+class AzureSearch(_SearchClient):
+    def _fetch(self, body, scope, count):
+        payload = self._request("search.post.search", body)
         if not isinstance(payload, dict) or not isinstance(payload.get("value"), list):
             raise SearchError("Search returned malformed results")
         return tuple(chunk for row in payload["value"][:count]
