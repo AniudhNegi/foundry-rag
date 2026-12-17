@@ -32,4 +32,14 @@ checked again after loading status. Synthetic RSA-signed fixtures cover the
 boundary; production identity registration and live collection enrollment have
 not been done. No Azure service is needed for these tests.
 
+The offline `foundry_rag.entra_api.document_app` also serves
+`POST /v1/collections/{collection}/sources/{source}/answer` with JSON
+`{"question":"..."}` and `GET .../citations/{evidence_id}`. It requires a
+server-owned tenant/collection/source binding and a current version ACL.
+Answers expose exact verified quotes and relative citation URLs, not storage
+URLs or arbitrary generated text. Citation opens reauthorize and return
+the exact version and locator plus the derived text as JSON. The protected
+routes are mountable but not deployed. The hosting process must supply the
+authoritative policy and status/binding functions.
+
 [Microsoft guidance on token claims](https://learn.microsoft.com/en-us/entra/identity-platform/claims-validation)

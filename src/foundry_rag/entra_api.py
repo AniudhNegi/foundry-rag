@@ -1,15 +1,26 @@
-"""Authenticate the API's delegated Entra tokens and authorize source status lookups."""
+"""Authenticate delegated Entra tokens and scope status, answers and previews."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 import json
 import re
 from uuid import UUID
 
 import jwt
 
+from .azure_blob import BlobError
+from .azure_models import FoundryError
+from .azure_search import SearchError
+from .cosmos_publication import CatalogError
+from .document_flow import DocumentQuery
+
 _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
-_ROUTE = re.compile(r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/status")
+_SOURCE = r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/"
+_ROUTE = re.compile(_SOURCE + "status")
+_QUERY_ROUTE = re.compile(_SOURCE + r"(answer|citations/([0-9a-f]{64}))")
 _STATES = {"queued", "extracting", "indexing", "ready", "failed", "revoked"}
+_MAX_BODY = 16_384
+_JSON_HEADERS = (("Content-Type", "application/json"), ("Cache-Control", "no-store"),
+                 ("X-Content-Type-Options", "nosniff"))
 
 
 class Unauthorized(ValueError):
@@ -98,5 +109,95 @@ def status_app(tokens, *, allowed, load):
                         status, result = "200 OK", {"source": source, "status": state}
         start_response(status, headers)
         return [json.dumps(result).encode("utf-8")]
+
+    return app
+
+
+def _question(environ):
+    size = environ.get("CONTENT_LENGTH", "")
+    if not re.fullmatch(r"[1-9][0-9]{0,4}", size) or int(size) > _MAX_BODY:
+        raise ValueError
+    if environ.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower() != "application/json":
+        raise ValueError
+    raw = environ["wsgi.input"].read(int(size))
+    if len(raw) != int(size):
+        raise ValueError
+    pairs = json.loads(raw.decode("utf-8"), object_pairs_hook=tuple)
+    if not isinstance(pairs, tuple) or len(pairs) != 1 or pairs[0][0] != "question":
+        raise ValueError
+    question = pairs[0][1]
+    if not isinstance(question, str) or not question.strip() or len(question) > 2048:
+        raise ValueError
+    question.encode("utf-8")
+    return question.strip()
+
+
+def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models):
+    """Serve status, answers and previews through one tenant-bound API.
+
+    The host supplies fresh source and version entitlements. open_catalog
+    resolves a trusted binding for (tenant, collection, source); it must
+    return None for unregistered bindings and must not accept client URLs.
+    can_read(principal, collection, source_version) checks the published ACL.
+    """
+    status_route = status_app(tokens, allowed=allowed, load=load_status)
+
+    def app(environ, start_response):
+        route = _QUERY_ROUTE.fullmatch(environ.get("PATH_INFO", ""))
+        if route is None:
+            return status_route(environ, start_response)
+        collection, source, action, evidence_id = route.groups()
+
+        def send(code, payload, extra=()):
+            start_response(code, list(_JSON_HEADERS + extra))
+            return [json.dumps(payload).encode("utf-8")]
+
+        def missing():
+            return send("404 Not Found", {"error": "source_not_found"})
+
+        method = "POST" if action == "answer" else "GET"
+        if environ.get("REQUEST_METHOD") != method:
+            return send("405 Method Not Allowed", {"error": "method_not_allowed"}, (("Allow", method),))
+        try:
+            principal = tokens.authenticate(environ.get("HTTP_AUTHORIZATION"))
+        except Unauthorized:
+            return send("401 Unauthorized", {"error": "unauthorized"}, (("WWW-Authenticate", "Bearer"),))
+
+        def entitled():
+            return allowed(principal, collection, source) is True
+
+        def read_version(version):
+            return (version.tenant_id == principal.tenant_id and version.source_id == source
+                    and entitled() and can_read(principal, collection, version) is True)
+
+        try:
+            if not entitled():
+                return missing()
+            if method == "POST":
+                try:
+                    question = _question(environ)
+                except (ValueError, RecursionError):
+                    return send("400 Bad Request", {"error": "invalid_question"})
+            catalog = open_catalog(principal.tenant_id, collection, source)
+            if catalog is None or (catalog.tenant_id, catalog.source_id) != (principal.tenant_id, source):
+                return missing()
+            query = DocumentQuery(catalog, search, blob, models, read_version)
+            if method == "POST":
+                answer = query.query(question)
+                if not entitled():
+                    return missing()
+                base = f"/v1/collections/{collection}/sources/{source}/citations/"
+                return send("200 OK", {"abstained": answer.abstained, "claims": [
+                    {"quote": claim.quote, "citation_url": base + claim.evidence_id} for claim in answer.claims
+                ]})
+            preview = query.resolve(evidence_id)
+            if preview is None or not read_version(preview.citation.source):
+                return missing()
+            locator = {f.name: value for f in fields(preview.citation) if f.name != "source"
+                       and (value := getattr(preview.citation, f.name)) is not None}
+            return send("200 OK", {"locator": locator, "version": preview.citation.source.version,
+                                   "text": preview.content.decode("utf-8")})
+        except (BlobError, CatalogError, FoundryError, SearchError, UnicodeDecodeError):
+            return send("503 Service Unavailable", {"error": "source_unavailable"})
 
     return app

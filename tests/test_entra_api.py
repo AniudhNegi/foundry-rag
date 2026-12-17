@@ -1,15 +1,19 @@
 from datetime import datetime, timedelta, timezone
+from io import BytesIO
 import json
+from types import SimpleNamespace
 from unittest import TestCase
 from wsgiref.util import setup_testing_defaults
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 import jwt
 
-from foundry_rag.entra_api import EntraAccessTokens, status_app
+from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion
+from foundry_rag.entra_api import EntraAccessTokens, document_app, status_app
 
 
 class EntraApiTests(TestCase):
+    base = "/v1/collections/manuals/sources/guide"
     tenant = "11111111-1111-1111-1111-111111111111"
     audience = "22222222-2222-2222-2222-222222222222"
     caller = "33333333-3333-3333-3333-333333333333"
@@ -80,3 +84,105 @@ class EntraApiTests(TestCase):
         self.app = status_app(self.tokens, allowed=self.allowed, load=change)
         self.assertEqual(self.request(self.token())[0], "404 Not Found")
         self.assertEqual(len(self.checked), 1)
+
+    def document_routes(self):
+        self.source = SourceVersion(self.tenant, "guide", "v1", "reader", Modality.PDF, SourceState.ACTIVE)
+        self.chunk = Chunk(Citation(self.source, page=63), 0, "Document D | 1.29", "fixture", "v1")
+        self.opened, self.reads, self.calls = [], [], []
+        self.version_access = True
+
+        def open_catalog(tenant, collection, source):
+            self.opened.append((tenant, collection, source))
+            return SimpleNamespace(tenant_id=tenant, source_id=source,
+                                   active_manifest=lambda: (self.source, "fixture", {self.chunk.key}),
+                                   lookup_preview=lambda _: "version-pinned-target")
+
+        def retrieve(question, *, authorize, embed_query):
+            self.calls.append("search")
+            if authorize().permits(self.chunk):
+                embed_query(question)
+                return SimpleNamespace(evidence=(self.chunk,))
+            return SimpleNamespace(evidence=())
+
+        def choose_quotes(*, evidence, **kwargs):
+            self.calls.append(evidence)
+            return [{"evidence_id": self.chunk.key, "quote": self.chunk.text}]
+
+        def read(target):
+            self.reads.append(target)
+            return self.chunk.text.encode()
+
+        config = SimpleNamespace(dimensions=2, embedding_version="fixture")
+        self.search = SimpleNamespace(config=config, retrieve=retrieve,
+                                      find_evidence=lambda key, scope: self.chunk)
+        self.blob = SimpleNamespace(read=read)
+        self.models = SimpleNamespace(config=config, embed=lambda _: [[0.1, 0.2]], choose_quotes=choose_quotes)
+        self.app = document_app(
+            self.tokens, allowed=self.allowed, load_status=self.load, open_catalog=open_catalog,
+            can_read=lambda principal, collection, version: self.version_access and version == self.source,
+            search=self.search, blob=self.blob, models=self.models,
+        )
+
+    def post_question(self, token, body=b'{"question":"What is the score?"}', **extra):
+        return self.request(token, REQUEST_METHOD="POST", PATH_INFO=self.base + "/answer",
+                            CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/json",
+                            **{"wsgi.input": BytesIO(body), **extra})
+
+    def test_signed_caller_can_ask_and_open_exact_version_citation(self):
+        self.document_routes()
+        token = self.token()
+        self.assertEqual(self.request(token)[1]["status"], "ready")
+        code, answer = self.post_question(token)
+        self.assertEqual(code, "200 OK")
+        self.assertFalse(answer["abstained"])
+        claim, = answer["claims"]
+        self.assertEqual(claim["quote"], self.chunk.text)
+        self.assertEqual(self.request(token, PATH_INFO=claim["citation_url"]),
+                         ("200 OK", {"locator": {"page": 63}, "version": "v1", "text": self.chunk.text}))
+        self.assertEqual(self.opened, [(self.tenant, "manuals", "guide")] * 2)
+        self.assertEqual(self.reads, ["version-pinned-target"])
+
+    def test_denied_requests_never_open_catalog_or_providers(self):
+        self.document_routes()
+        path = self.base + "/citations/" + self.chunk.key
+        self.assertEqual(self.post_question(self.token(aud=self.outsider))[0], "401 Unauthorized")
+        outsider = self.token(oid=self.outsider, groups=[self.owner])
+        self.assertEqual(self.post_question(outsider, HTTP_X_GROUPS=self.owner)[0], "404 Not Found")
+        self.assertEqual(self.request(outsider, PATH_INFO=path)[0], "404 Not Found")
+        self.assertFalse(self.opened)
+        self.assertFalse(self.calls)
+        self.assertFalse(self.reads)
+
+    def test_revocation_during_generation_and_preview_suppresses_content(self):
+        self.document_routes()
+        token = self.token()
+        path = self.base + "/citations/" + self.chunk.key
+        original = self.models.choose_quotes
+
+        def revoke_during_model(**kwargs):
+            self.enabled = False
+            return original(**kwargs)
+
+        self.models.choose_quotes = revoke_during_model
+        self.assertEqual(self.post_question(token), ("404 Not Found", {"error": "source_not_found"}))
+        self.enabled = True
+
+        def revoke_during_preview(target):
+            self.reads.append(target)
+            self.version_access = False
+            return self.chunk.text.encode()
+
+        self.blob.read = revoke_during_preview
+        self.assertEqual(self.request(token, PATH_INFO=path), ("404 Not Found", {"error": "source_not_found"}))
+        self.assertEqual(len(self.reads), 1)
+        self.assertEqual(self.request(token, PATH_INFO=path)[0], "404 Not Found")
+        self.assertEqual(len(self.reads), 1)
+        self.assertEqual(self.post_question(token), ("200 OK", {"abstained": True, "claims": []}))
+
+    def test_malformed_bodies_do_not_reach_catalog(self):
+        self.document_routes()
+        token = self.token()
+        for body in (b'{}', b'["question","value"]', b'{"question":"x","question":"y"}',
+                     b'{"question":"\ud800"}', b'{"question":"' + b'x' * 17_000 + b'"}'):
+            self.assertEqual(self.post_question(token, body)[0], "400 Bad Request")
+        self.assertFalse(self.opened)
