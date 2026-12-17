@@ -5,6 +5,7 @@ from unittest import TestCase
 from foundry_rag.azure_search import AzureSearch, SearchConfig, SearchError
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion
 from foundry_rag.retrieval import Scope
+from foundry_rag.retrieval_eval import RankingCase, evaluate_rankings
 
 
 class AzureSearchTests(TestCase):
@@ -12,12 +13,12 @@ class AzureSearchTests(TestCase):
     source = SourceVersion("tenant", "source", "v1", "team's-policy", Modality.PDF, SourceState.ACTIVE)
     scope = Scope("tenant", (source,))
 
-    def row(self):
-        chunk = Chunk(Citation(self.source, page=3), 0, "Synthetic source value",
-                      "fixture", "v1")
+    def row(self, text="Synthetic source value", source=None):
+        source = source or self.source
+        chunk = Chunk(Citation(source, page=3), 0, text, "fixture", "v1")
         return {
-            "tenant_id": "tenant", "source_id": "source", "source_key": self.source.key,
-            "source_version": "v1", "access_policy_id": "team's-policy", "modality": "pdf",
+            "tenant_id": source.tenant_id, "source_id": source.source_id, "source_key": source.key,
+            "source_version": source.version, "access_policy_id": source.access_policy_id, "modality": "pdf",
             "id": chunk.key, "text": chunk.text, "content_hash": chunk.content_hash,
             "extractor_version": "fixture", "chunker_version": "v1", "ordinal": 0,
             "embedding_version": "embedding-v1", "locator_json": json.dumps({"page": 3}),
@@ -78,3 +79,37 @@ class AzureSearchTests(TestCase):
                             embed_query=lambda q: self.fail("unexpected embed"))
         self.assertEqual(len(sent), 1)
         self.assertIn("filter", sent[0])
+
+    def test_offline_ranking_report_for_exact_and_paraphrase_queries(self):
+        exact = "Find QZX-204"
+        paraphrase = "How do I make the pump work after replacing the filter?"
+        target = self.row("QZX-204: Prime the pump after replacing the filter.")
+        distraction = self.row("Inspect the pump on a weekly interval.")
+        stale = self.row("Obsolete directions", replace(self.source, version="v0"))
+        restricted = self.row("Private directions",
+                              replace(self.source, source_id="restricted", access_policy_id="other"))
+        vectors = {exact: [1, 0], paraphrase: [0, 1]}
+
+        def post(url, body, token, timeout):
+            if "vectorQueries" in body:
+                self.assertIn(body["vectorQueries"][0]["vector"], vectors.values())
+                hits = [target, distraction]
+            else:
+                hits = [target, distraction] if body["search"] == exact else [distraction]
+            return {"value": [stale, restricted, *hits]}
+
+        search = AzureSearch(self.config, lambda: "synthetic", post_json=post)
+        relevant = frozenset({target["id"]})
+        report = evaluate_rankings(
+            [RankingCase("exact", exact, relevant), RankingCase("paraphrase", paraphrase, relevant)],
+            lambda question: search.retrieve(question, authorize=lambda: self.scope,
+                                             embed_query=vectors.__getitem__),
+        )
+        self.assertEqual(report["exact"]["bm25"]["first_hit_rank"], 1)
+        self.assertIsNone(report["paraphrase"]["bm25"]["first_hit_rank"])
+        self.assertEqual(report["paraphrase"]["dense"]["first_hit_rank"], 1)
+        self.assertEqual(report["paraphrase"]["fused"]["first_hit_rank"], 2)
+        self.assertEqual(report["exact"]["fused"]["ids"], (target["id"], distraction["id"]))
+        serialized = json.dumps(report)
+        for excluded in (exact, paraphrase, target["text"], stale["id"], restricted["id"]):
+            self.assertNotIn(excluded, serialized)
