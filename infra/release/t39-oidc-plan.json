@@ -1,0 +1,23 @@
+{
+  "schema": "foundry-oidc-proposal-v1",
+  "enabled": false,
+  "repository": "AniudhNegi/foundry-rag",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "audience": "api://AzureADTokenExchange",
+  "subject": "operator must verify the exact environment-bound GitHub subject including immutable IDs if in use",
+  "branches": ["main"],
+  "federation": [
+    {"environment": "artifact-publish", "identity": "registry-publisher-only", "roles": ["Container Registry Repository Writer"], "scope": "allowlisted repositories on a reviewed ABAC-enabled registry"},
+    {"environment": "staging", "identity": "staging-deployer-only", "roles": [], "scope": "exact staging runtime deployment scope; effective least privilege must be reviewed"},
+    {"environment": "production", "identity": "production-deployer-only", "roles": [], "scope": "exact production runtime deployment scope; effective least privilege must be reviewed"}
+  ],
+  "runtime_pull": {"role": "Container Registry Repository Reader", "scope": "allowlisted repositories only"},
+  "production_protection": {
+    "required_reviewers": "owner must set and verify",
+    "prevent_self_review": true,
+    "allow_admin_bypass": false,
+    "require_verified_staging_receipt": true,
+    "allow_image_tags": false,
+    "allow_rebuild_on_promotion": false
+  }
+}

@@ -1,0 +1,33 @@
+name: Foundry offline artifact rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      run_synthetic:
+        description: Rehearse digest policy locally on the runner, with no image publishing
+        type: boolean
+        default: false
+      review_base:
+        description: Full ancestor SHA for source-only infrastructure diff review
+        type: string
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    if: ${{ inputs.run_synthetic && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify generated OCI layouts and source-only infrastructure diff
+        env:
+          REVIEW_BASE: ${{ inputs.review_base }}
+        run: python scripts/t39_local_artifacts.py --expect-commit "$GITHUB_SHA" --review-base "$REVIEW_BASE"
