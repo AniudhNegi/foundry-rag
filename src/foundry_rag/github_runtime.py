@@ -1,6 +1,6 @@
 """Default-off composition for a separate signed webhook endpoint and outbox timer."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import json
 import re
 
@@ -15,7 +15,7 @@ from .source_access import CosmosSourceAccess
 
 
 @contextmanager
-def services(settings):
+def services(settings, *, scan_jobs=False):
     if settings.get('FOUNDRY_T26_GITHUB') != '1':
         raise ValueError('GitHub App integration is disabled')
     app_id = positive_id(int(settings['FOUNDRY_GITHUB_APP_ID']))
@@ -27,18 +27,21 @@ def services(settings):
     with ManagedIdentityCredential(client_id=settings['AZURE_CLIENT_ID']) as credential:
         access = CosmosSourceAccess(settings['FOUNDRY_COSMOS_ENDPOINT'],
                                     lambda: credential.get_token('https://cosmos.azure.com/.default').token)
-        query = FailureQuery(access.endpoint, credential)
-        try:
-            def pending():
-                return query.container.query_items(
-                    query="SELECT TOP 20 * FROM c WHERE c.kind = 't26_github' AND c.phase = 'pending' ORDER BY c._ts ASC",
-                    enable_cross_partition_query=True, max_item_count=20)
+        with ExitStack() as stack:
+            pending = None
+            if scan_jobs:
+                query = FailureQuery(access.endpoint, credential)
+                stack.callback(query.close)
+
+                def pending():
+                    return query.container.query_items(
+                        query="SELECT TOP 20 * FROM c WHERE c.kind = 't26_github' AND c.phase = 'pending' ORDER BY c._ts ASC",
+                        enable_cross_partition_query=True, max_item_count=20)
+
             mappings = InstallationMap(access, app_id)
             outbox = GitHubOutbox(CosmosIngressStore(access), scan=pending)
             vault = VaultSecrets(lambda: credential.get_token('https://vault.azure.net/.default').token)
             yield (mappings, outbox, lambda: [vault.read(ref) for ref in refs], credential)
-        finally:
-            query.close()
 
 
 def receive(req, context, settings):
@@ -55,7 +58,7 @@ def drain(settings):
     namespace = settings['FOUNDRY_SERVICEBUS_NAMESPACE']
     if not re.fullmatch(r'[a-z0-9-]+\.servicebus\.windows\.net', namespace):
         raise ValueError('expected Service Bus namespace')
-    with services(settings) as (mappings, outbox, _, credential):
+    with services(settings, scan_jobs=True) as (mappings, outbox, _, credential):
         with ServiceBusClient(namespace, credential, logging_enable=False) as client:
             with client.get_queue_sender('github-sync') as sender:
                 def send(key, trace):

@@ -82,6 +82,19 @@ class GitHubRuntimeTests(TestCase):
         self.assertEqual(response.status_code, 401)
         self.assertEqual(len(list(fixture.pending())), 1)
 
+    def test_receiver_does_not_open_the_timer_only_cosmos_scan(self):
+        settings = {'FOUNDRY_T26_GITHUB': '1', 'AZURE_CLIENT_ID': 'fixture', 'FOUNDRY_GITHUB_APP_ID': '100',
+                    'FOUNDRY_COSMOS_ENDPOINT': 'https://fixture.documents.azure.com',
+                    'FOUNDRY_GITHUB_WEBHOOK_SECRET_REFS': 'https://fixturevault.vault.azure.net/secrets/hook/' + 'a' * 32}
+        with patch.object(github_runtime, 'ManagedIdentityCredential'), patch.object(github_runtime, 'FailureQuery') as scan:
+            with github_runtime.services(settings) as (_, outbox, _, _):
+                self.assertIsNone(outbox.scan)
+            scan.assert_not_called()
+            with github_runtime.services(settings, scan_jobs=True) as (_, outbox, _, _):
+                self.assertIsNotNone(outbox.scan)
+            scan.assert_called_once()
+            scan.return_value.close.assert_called_once()
+
     def test_actual_servicebus_message_contains_only_opaque_ids_and_stable_trace(self):
         key, trace = 'a' * 64, 'b' * 32
         outbox = Mock()
@@ -90,7 +103,8 @@ class GitHubRuntimeTests(TestCase):
             return 1
         outbox.drain.side_effect = drain
         @contextmanager
-        def services(settings):
+        def services(settings, *, scan_jobs=False):
+            self.assertTrue(scan_jobs)
             yield Mock(), outbox, Mock(), Mock()
         sender = Mock()
         class Client:
