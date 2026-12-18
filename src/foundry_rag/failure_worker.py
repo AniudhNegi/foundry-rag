@@ -8,6 +8,7 @@ from .contracts import digest
 from .durable_pdf_worker import PdfJobRef
 from .pdf_checkpoints import ATTEMPTS, retry_delay
 from .telemetry import start
+from .operations import operation
 
 
 def tracked_orchestration(context, generation=0):
@@ -69,8 +70,14 @@ def traced_attempt(ref, generation, attempt, journal, process, report):
                  {"traceparent": "00-" + trace + "-0000000000000001-01"})
     result = None
     try:
-        result = process()
-        return result
+        with operation("queue", version=digest(job["tenant"], job["source"], job["version"]),
+                       attempt=attempt, trusted_parent=span.inject_queue()) as op:
+            result = process()
+            state = result.get("state") if isinstance(result, dict) else None
+            reason = result.get("reason") if isinstance(result, dict) else None
+            op.finish_as("ok" if state == "ready" else "retry" if state == "transient" else "failed",
+                         "throttled" if state == "transient" else reason)
+            return result
     finally:
         state = result.get("state") if isinstance(result, dict) else "failed"
         report({**span.finish("ok" if state == "ready" else "retry" if state == "transient" else "failed"),

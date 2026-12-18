@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from t34_local_eval import LocalIndex, ROOT, local_answer
 from foundry_rag.answer_quality import Gold, RUBRIC, score_answer
 from foundry_rag.ranking_metrics import Target
+from foundry_rag.operations import metric, operation
 from foundry_rag.state_eval import evaluate, load_benchmark
 
 
@@ -86,6 +87,9 @@ def main():
     fd = os.open(args.private_report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     with os.fdopen(fd, "w", encoding="utf-8") as stream:
         json.dump(summary | {"per_case": scored}, stream, ensure_ascii=True)
+    with operation("evaluate"):
+        metric("quality", cases=summary["cases"], citation_passes=summary["citations_cover_all_targets"],
+               access_failures=summary["access_release_blockers"])
     print(json.dumps(summary))
     if summary["access_release_blockers"]:
         raise SystemExit("Access gate failed")

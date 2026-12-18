@@ -111,6 +111,9 @@ def video_chunks(source, video, *, duration_ms, inspect_visual, transcribe, chec
 def ingest_video(source, video, *, catalog, blob_writer, search_writer, embed, expected_revision, **options):
     """Use normal gated publication and versioned text previews for video evidence."""
     from .document_flow import ingest_document
-    return ingest_document(source, video_chunks(source, video, **options), catalog=catalog,
+    from .operations import operation
+    with operation("extract", version=source.key):
+        chunks = video_chunks(source, video, **options)
+    return ingest_document(source, chunks, catalog=catalog,
                            blob_writer=blob_writer, search_writer=search_writer,
                            embed=embed, expected_revision=expected_revision)

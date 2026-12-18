@@ -7,7 +7,7 @@ import time
 TRACEPARENT = re.compile(r"00-([a-f0-9]{32})-([a-f0-9]{16})-(00|01)")
 VERSION = re.compile(r"[a-f0-9]{64}")
 STAGES = {"upload", "queue", "extract", "chunk", "embed", "index", "retrieve", "rerank",
-          "generate", "evaluate"}
+          "generate", "evaluate", "query", "publish", "preview"}
 OUTCOMES = {"ok", "retry", "failed", "denied", "abstain"}
 
 

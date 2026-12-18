@@ -125,7 +125,9 @@ def ingest_image(source, raw, *, ocr, describe, ocr_version, visual_version,
                  catalog, blob_writer, search_writer, embed, expected_revision):
     """Publish complete image regions via the existing authorization/catalog manifest contract."""
     from .document_flow import ingest_document
-    chunks = image_chunks(source, raw, ocr=ocr, describe=describe,
-                          ocr_version=ocr_version, visual_version=visual_version)
+    from .operations import operation
+    with operation("extract", version=source.key):
+        chunks = image_chunks(source, raw, ocr=ocr, describe=describe,
+                              ocr_version=ocr_version, visual_version=visual_version)
     return ingest_document(source, chunks, catalog=catalog, blob_writer=blob_writer,
                            search_writer=search_writer, embed=embed, expected_revision=expected_revision)

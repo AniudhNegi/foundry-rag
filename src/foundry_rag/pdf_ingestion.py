@@ -1,5 +1,6 @@
 """Process immutable browser PDF uploads through the bounded publication flow."""
 
+from datetime import datetime, timezone
 from io import BytesIO
 import re
 
@@ -19,36 +20,40 @@ from .cosmos_publication import CosmosPublicationCatalog
 from .document_flow import ingest_document
 from .pdf_browser import MAX_EXTRACTED, bounded_blocks
 from .pdf_probe import layout_pages
+from .operations import metric, operation
 
 _MAX_CHUNKS = 3000
 
 
 def extract_pdf(raw, source, *, checkpoint_store=None):
-    if not isinstance(raw, bytes) or not raw.startswith(b"%PDF-") or len(raw) > MAX_PDF_BYTES:
-        raise ValueError("invalid bounded PDF")
     try:
-        reader = PdfReader(BytesIO(raw))
-        if reader.is_encrypted or not 1 <= len(reader.pages) <= 160:
-            raise ValueError("expected an unencrypted PDF with up to 160 pages")
+        with operation("extract", version=source.key):
+            if not isinstance(raw, bytes) or not raw.startswith(b"%PDF-") or len(raw) > MAX_PDF_BYTES:
+                raise ValueError("invalid bounded PDF")
+            reader = PdfReader(BytesIO(raw))
+            if reader.is_encrypted or not 1 <= len(reader.pages) <= 160:
+                raise ValueError("expected an unencrypted PDF with up to 160 pages")
 
-        def pages():
-            remaining = MAX_EXTRACTED
-            for page, text in layout_pages(reader, 8):
-                remaining -= len(text)
-                if remaining < 0:
-                    raise ValueError("PDF text exceeds the supported limit")
-                yield page, text
+            def pages():
+                remaining = MAX_EXTRACTED
+                for page, text in layout_pages(reader, 8):
+                    remaining -= len(text)
+                    if remaining < 0:
+                        raise ValueError("PDF text exceeds the supported limit")
+                    yield page, text
 
-        page_stream = pages()
-        if checkpoint_store is not None:
-            from .azure_pdf_checkpoints import checkpointed_pages
-            page_stream = checkpointed_pages(reader, checkpoint_store)
+            page_stream = pages()
+            if checkpoint_store is not None:
+                from .azure_pdf_checkpoints import checkpointed_pages
+                page_stream = checkpointed_pages(reader, checkpoint_store)
+            raw_pages = tuple(page_stream)
         chunks = []
-        for chunk in pdf_chunks(source, bounded_blocks(page_stream), limit=4000,
-                                extractor_version=f"pypdf-{__version__}", chunker_version="private-pdf-v1"):
-            if len(chunks) >= _MAX_CHUNKS:
-                raise ValueError("PDF exceeds the supported chunk count")
-            chunks.append(chunk)
+        with operation("chunk", version=source.key):
+            for chunk in pdf_chunks(source, bounded_blocks(raw_pages), limit=4000,
+                                    extractor_version=f"pypdf-{__version__}", chunker_version="private-pdf-v1"):
+                if len(chunks) >= _MAX_CHUNKS:
+                    raise ValueError("PDF exceeds the supported chunk count")
+                chunks.append(chunk)
     except PdfReadError:
         raise ValueError("PDF could not be read") from None
     if not chunks:
@@ -101,6 +106,11 @@ def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish, checkpoints
     if committed is None or (committed.key, committed.access_policy_id, committed.modality) != (
             source.key, source.access_policy_id, source.modality):
         raise RuntimeError("PDF publication was not confirmed")
+    modified = getattr(properties, "last_modified", None)
+    if isinstance(modified, datetime) and modified.tzinfo is not None:
+        elapsed = int((datetime.now(timezone.utc) - modified).total_seconds() * 1000)
+        if 0 <= elapsed <= 10**12:
+            metric("freshness", freshness_ms=elapsed)
     return "published"
 
 

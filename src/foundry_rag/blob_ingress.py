@@ -84,6 +84,7 @@ def issue_upload(service, name):
 
 
 def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=False):
+    from .operations import operation
     def app(env, start_response):
         match = _ROUTE.fullmatch(env.get("PATH_INFO", ""))
         if not match:
@@ -120,7 +121,8 @@ def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=Fal
                     return send("403 Forbidden", {"error": "upload_denied"})
                 name = f"{entry.prefix}{uuid4().hex}.pdf"
                 # A server-generated name, a create-only write, and no signed URL returned.
-                service.get_blob_client("inputs", name).upload_blob(raw, overwrite=False)
+                with operation("upload"):
+                    service.get_blob_client("inputs", name).upload_blob(raw, overwrite=False)
                 return send("201 Created", {"source": source_id(service.account_name, name)})
             if (not re.fullmatch(r"[1-9][0-9]{0,3}", size) or int(size) > 1024
                     or env.get("CONTENT_TYPE", "").split(";")[0].strip() != "application/json"):

@@ -1,0 +1,55 @@
+{
+  "base": "AppTraces | where TimeGenerated >= ago(1h) | extend e = parse_json(Message) | where tostring(e.schema) == 'foundry.ops.v1'",
+  "panels": [
+    {
+      "id": "queue",
+      "title": "Queue age, depth and dead-letter backlog",
+      "tail": "| where tostring(e.kind) == 'queue_snapshot' | project TimeGenerated, Depth = tolong(e.metrics.queue_depth), OldestMs = tolong(e.metrics.oldest_queued_ms), DeadLetters = tolong(e.metrics.dead_letters) | top 1 by TimeGenerated desc"
+    },
+    {
+      "id": "retry",
+      "title": "Retry and failed attempts",
+      "tail": "| where tostring(e.kind) == 'span' and tostring(e.stage) == 'queue' | summarize Retries = countif(tostring(e.outcome) == 'retry'), FailedAttempts = countif(tostring(e.outcome) == 'failed') by bin(TimeGenerated, 5m) | order by TimeGenerated asc"
+    },
+    {
+      "id": "freshness",
+      "title": "Publication freshness from source modification",
+      "tail": "| where tostring(e.kind) == 'freshness' | summarize P95Ms = percentile(tolong(e.metrics.freshness_ms), 95), Samples = count() by bin(TimeGenerated, 5m) | order by TimeGenerated asc"
+    },
+    {
+      "id": "query",
+      "title": "Query stage latency",
+      "tail": "| where tostring(e.kind) == 'span' and (tostring(e.root_stage) == 'query' or tostring(e.stage) == 'preview') | summarize P95Ms = percentile(tolong(e.duration_ms), 95), Samples = count() by Stage = tostring(e.stage), bin(TimeGenerated, 5m) | order by TimeGenerated asc"
+    },
+    {
+      "id": "usage",
+      "title": "Tokens and optional estimated cost",
+      "tail": "| where tostring(e.kind) == 'usage' | summarize InputTokens = sum(tolong(e.metrics.input_tokens)), OutputTokens = sum(tolong(e.metrics.output_tokens)), EstimateSamples = countif(isnotnull(tolong(e.metrics.estimated_cost_microunits))), SumEstimate = sum(tolong(e.metrics.estimated_cost_microunits)) by bin(TimeGenerated, 5m) | extend EstimateMicrounits = iff(EstimateSamples > 0, SumEstimate, long(null)) | project-away SumEstimate | order by TimeGenerated asc"
+    },
+    {
+      "id": "quality",
+      "title": "Evaluation trends (citation coverage proportions, not semantic scores)",
+      "tail": "| where tostring(e.kind) == 'quality' | project TimeGenerated, Cases = tolong(e.metrics.cases), CitationPasses = tolong(e.metrics.citation_passes), AccessFailures = tolong(e.metrics.access_failures) | order by TimeGenerated asc"
+    },
+    {
+      "id": "trace",
+      "title": "Recent trace spans",
+      "tail": "| where tostring(e.kind) == 'span' | project TimeGenerated, TraceId=tostring(e.trace_id), SpanId=tostring(e.span_id), ParentId=tostring(e.parent_span_id), Stage=tostring(e.stage), Attempt=toint(e.attempt), DurationMs=tolong(e.duration_ms), Outcome=tostring(e.outcome), Reason=tostring(e.reason_code) | top 500 by TimeGenerated desc"
+    }
+  ],
+  "alertQueries": [
+    {
+      "id": "oldest_queued",
+      "tail": "| where TimeGenerated >= ago(5m) and tostring(e.kind) == 'queue_snapshot' | top 1 by TimeGenerated desc | where tolong(e.metrics.oldest_queued_ms) >= 60000"
+    },
+    {
+      "id": "dead_letter_backlog",
+      "tail": "| where TimeGenerated >= ago(5m) and tostring(e.kind) == 'queue_snapshot' | top 1 by TimeGenerated desc | where tolong(e.metrics.dead_letters) >= 1"
+    },
+    {
+      "id": "query_latency",
+      "tail": "| where TimeGenerated >= ago(5m) and tostring(e.kind) == 'span' and tostring(e.stage) == 'query' | summarize P95Ms = percentile(tolong(e.duration_ms), 95), Samples = count() | where Samples > 0 and P95Ms >= 2000"
+    }
+  ],
+  "testPolicy": {"oldest_queued_ms": 60000, "dead_letters": 1, "query_p95_ms": 2000}
+}

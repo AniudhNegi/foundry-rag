@@ -149,8 +149,10 @@ def audio_clip(raw, citation):
 def ingest_audio(source, raw, *, transcribe, checkpoints, provider_version, catalog,
                  blob_writer, search_writer, embed, expected_revision, segment_ms=MAX_SEGMENT_MS):
     from .document_flow import ingest_document
-    chunks = audio_chunks(source, raw, transcribe=transcribe, checkpoints=checkpoints,
-                          provider_version=provider_version, segment_ms=segment_ms)
+    from .operations import operation
+    with operation("extract", version=source.key):
+        chunks = audio_chunks(source, raw, transcribe=transcribe, checkpoints=checkpoints,
+                              provider_version=provider_version, segment_ms=segment_ms)
     audio = pcm(raw)
     def clip(citation):
         # Parsing the WAV per citation is unnecessary inside one immutable ingestion.

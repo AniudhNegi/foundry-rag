@@ -8,6 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .answering import SYSTEM_RULE
+from .operations import TokenRates, usage
 
 from .provider_retry import retry_after_seconds
 
@@ -74,10 +75,13 @@ class FoundryConfig:
 class FoundryModels:
     """An injected Entra token provider keeps this adapter free of shared keys."""
 
-    def __init__(self, config, get_token, *, post_json=_post_json):
+    def __init__(self, config, get_token, *, post_json=_post_json, rate_for=None):
         self.config = config
         self.get_token = get_token
         self.post_json = post_json
+        self.rate_for = rate_for or {}
+        if any(not isinstance(rate, TokenRates) for rate in self.rate_for.values()):
+            raise ValueError("expected reviewable estimate rates")
 
     def _call(self, route, body):
         try:
@@ -89,7 +93,9 @@ class FoundryModels:
         ):
             raise FoundryError("Foundry Entra token is missing or invalid")
         url = self.config.endpoint.rstrip("/") + "/openai/v1/" + route
-        return self.post_json(url, body, token, self.config.timeout)
+        payload = self.post_json(url, body, token, self.config.timeout)
+        usage(payload, self.rate_for.get(body.get("model")))
+        return payload
 
     def embed(self, texts):
         if (not isinstance(texts, (list, tuple)) or not 1 <= len(texts) <= 32
