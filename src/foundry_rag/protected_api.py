@@ -58,9 +58,19 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                                 pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
             reader = failure_routes(reader, readers=tokens, writers=writers, access=access,
                                     journal=FailureJournal(store), replay_allowed=replay_allowed)
+    if settings.get("FOUNDRY_T27_SNAPSHOTS") == "1":
+        from azure.identity import ManagedIdentityCredential
+        from .github_snapshot import workflow_from_settings
+        from .github_snapshot_api import snapshot_routes
+        snapshot_identity = ManagedIdentityCredential(client_id=settings["AZURE_CLIENT_ID"])
+        snapshot_writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
+                                             settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
+        reader = snapshot_routes(reader, readers=tokens, writers=snapshot_writers, access=access,
+                                 workflow=workflow_from_settings(settings, snapshot_identity))
     if developer_ui:
         from .browser_flow import browser_flow
-        return browser_flow(reader, failures=settings.get("FOUNDRY_T24_FAILURES") == "1")
+        return browser_flow(reader, failures=settings.get("FOUNDRY_T24_FAILURES") == "1",
+                            snapshots=settings.get("FOUNDRY_T27_SNAPSHOTS") == "1")
     return reader
 
 

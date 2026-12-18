@@ -31,18 +31,33 @@ _HTML = b"""<!doctype html>
 </main><script src="/assets/foundry-flow.js" defer></script></html>
 """
 
+_GITHUB = b"""<fieldset><legend>GitHub snapshot</legend>
+<label>Installation ID <input id="github-installation" inputmode="numeric" maxlength="16"></label>
+<label>Repository ID <input id="github-repository" inputmode="numeric" maxlength="16"></label>
+<label>Repository branch <input id="github-branch" maxlength="200" value="main"></label>
+<label>Collection policy <input id="github-policy" maxlength="128"></label>
+<button type="button" id="github-connect">Connect repository</button>
+<label>Snapshot job ID <input id="github-job" maxlength="64"></label>
+<button type="button" id="github-check">Check snapshot</button>
+<p id="github-state" role="status"></p>
+</fieldset>
+"""
+
 _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
             ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
              "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")]
 
 
-def browser_flow(api, *, failures=False):
+def browser_flow(api, *, failures=False, snapshots=False):
     """Mount the developer shell; API auth still controls every document request."""
     script = files(__package__).joinpath("foundry_flow.js").read_bytes()
     html = _HTML if failures else _HTML.replace(
         b'<button type="button" id="failures" data-enabled="1">Check failures</button>\n', b"",
     ).replace(b'<div id="failure-list" aria-live="polite"></div>\n', b"")
+    if snapshots:
+        html = html.replace(b'</section>\n<section aria-labelledby="ask-section">', _GITHUB +
+                            b'</section>\n<section aria-labelledby="ask-section">', 1)
     assets = {"/": ("text/html; charset=utf-8", html),
               "/assets/foundry-flow.js": ("text/javascript; charset=utf-8", script)}
 

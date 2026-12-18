@@ -3,7 +3,9 @@
 const el = (id) => document.getElementById(id);
 const status = (message) => { el("status").textContent = message; };
 const clear = () => { el("claims").replaceChildren(); el("preview").textContent = ""; };
-const controls = ["read", "write", "collection", "source", "file", "question", "upload", "check", "ask", "failures"].filter(id => el(id));
+const controls = ["read", "write", "collection", "source", "file", "question", "upload", "check", "ask", "failures",
+    "github-installation", "github-repository", "github-branch", "github-policy", "github-job",
+    "github-connect", "github-check"].filter(id => el(id));
 const part = (id, pattern) => {
     const value = el(id).value.trim();
     if (!pattern.test(value)) throw new Error("Enter a valid " + id + ".");
@@ -159,4 +161,38 @@ el("failures")?.addEventListener("click", () => run(async () => {
         }
     }
     status(result.failures.length ? "Job history loaded." : "No recorded failures for this source.");
+}));
+
+
+const gitNumber = (id) => {
+    const value = Number(part(id, /^[1-9][0-9]{0,15}$/));
+    if (!Number.isSafeInteger(value)) throw new Error("Enter a valid GitHub ID.");
+    return value;
+};
+
+el("github-connect")?.addEventListener("click", () => run(async () => {
+    el("github-state").textContent = "";
+    const result = await request(collection() + "/sources/github", "write", {
+        installation: gitNumber("github-installation"),
+        repository: gitNumber("github-repository"),
+        branch: part("github-branch", /^\S{1,200}$/),
+        policy: part("github-policy", /^[A-Za-z0-9_-]{1,128}$/),
+    });
+    if (!/^[a-f0-9]{64}$/.test(result.job_id) || !/^[a-f0-9]{40}$/.test(result.pinned_sha)) {
+        throw new Error("Snapshot selection was not confirmed.");
+    }
+    el("github-job").value = result.job_id;
+    el("github-state").textContent = "Queued snapshot " + result.pinned_sha + ".";
+}));
+
+el("github-check")?.addEventListener("click", () => run(async () => {
+    el("github-state").textContent = "";
+    const base = collection() + "/sources/github/" + part("github-job", /^[a-f0-9]{64}$/);
+    const result = await request(base, "read");
+    if (!/^[a-f0-9]{40}$/.test(result.head_sha) || !/^[a-f0-9]{40}$/.test(result.pinned_sha) ||
+            (result.searchable_sha !== null && !/^[a-f0-9]{40}$/.test(result.searchable_sha))) {
+        throw new Error("Snapshot status is unavailable.");
+    }
+    el("github-state").textContent = "Head: " + result.head_sha + " | Pinned: " + result.pinned_sha +
+        " | Searchable: " + (result.searchable_sha || "not indexed") + " | State: " + result.phase;
 }));
