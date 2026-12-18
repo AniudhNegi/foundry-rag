@@ -32,8 +32,9 @@ def _metadata(chunk, version):
 
 
 class _VersionIndex:
-    def __init__(self, request, config, source, chunks):
+    def __init__(self, request, config, source, chunks, reconciled=False):
         self.request = request
+        self.reconciled = reconciled
         self.config = config
         self.source = source
         self.chunks = {chunk.key: chunk for chunk in chunks}
@@ -44,6 +45,8 @@ class _VersionIndex:
         # Scan the whole version, not only expected IDs: unexplained rows must block activation.
         # Do not filter on the embedded model or ACL: inconsistent rows must also be detected.
         predicate = f"source_key eq {odata(key)}"
+        if self.reconciled:
+            predicate += f" and access_policy_id eq {odata(self.source.access_policy_id)}"
         fields = tuple(_metadata(next(iter(self.chunks.values())), version))
         seen = set()
         previous = ""
@@ -118,7 +121,7 @@ class AzureSearchPublisher(_SearchClient):
         chunks = tuple(chunks)
         if not all(isinstance(chunk, Chunk) for chunk in chunks):
             raise ValueError("Search publication requires valid chunks")
-        index = _VersionIndex(self._request, self.config, source, chunks)
+        index = _VersionIndex(self._request, self.config, source, chunks, getattr(self, "reconciled", False))
         return publish(source, chunks, dimensions=self.config.dimensions,
                        embedding_version=self.config.embedding_version, batch_size=batch_size,
                        embed=embed, index=index, publication=publication,

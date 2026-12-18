@@ -12,7 +12,7 @@ from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
 from .azure_search import SearchConfig
 from .azure_search_publication import AzureSearchPublisher
-from .blob_ingress import MAX_PDF_BYTES, source_id
+from .blob_ingress import MAX_PDF_BYTES, source_id, ingestion_job_id
 from .chunking import pdf_chunks
 from .contracts import Modality, SourceVersion, digest
 from .cosmos_publication import CosmosPublicationCatalog
@@ -67,15 +67,21 @@ def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish, checkpoints
     if (job["account"], job["container"], job["tenant"], job["collection"],
             job["policy"], job["source"], job["sourceKey"], job["id"]) != (
             blobs.account_name, "inputs", entry.tenant, entry.collection, entry.policy,
-            source.source_id, partition, digest(source.key, job["pipeline"])):
+            source.source_id, partition, ingestion_job_id(source.tenant_id, source.source_id, source.version, job["pipeline"], job.get("reconcile_epoch"))):
         raise ValueError("PDF job does not match its registered source")
     catalog = catalog_for(source)
+    epoch = job.get("reconcile_epoch")
+    if epoch is not None:
+        if type(epoch) is not int or epoch < 1 or not catalog.permits(source, epoch):
+            raise ValueError("obsolete reconciled PDF job")
+        catalog.fence_epoch = epoch
     active = catalog.active_source()
     if active is not None:
         if (active.key, active.access_policy_id, active.modality) == (
                 source.key, source.access_policy_id, source.modality):
             return "already_published"
-        raise ValueError("cannot replace an immutable browser upload")
+        if epoch is None:
+            raise ValueError("cannot replace an immutable browser upload")
     etag = job["etag"]
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", etag):
         raise ValueError("invalid Blob ETag")
@@ -109,6 +115,7 @@ def private_pdf_processor(settings, blobs, access, *, token_for=None):
     config = SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
                           dims, settings["FOUNDRY_EMBEDDING_VERSION"])
     writer = AzureSearchPublisher(config, token("https://search.azure.com"))
+    writer.reconciled = settings.get("FOUNDRY_T25_RECONCILE") == "1"
     derived = AzureBlobWriter(settings["FOUNDRY_BLOB_ENDPOINT"], "derived", token("https://storage.azure.com/"))
     models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],

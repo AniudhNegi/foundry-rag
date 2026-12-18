@@ -17,6 +17,9 @@ from foundry_rag.durable_pdf_worker import (
 from foundry_rag.pdf_ingestion import private_pdf_processor
 from foundry_rag.source_access import CosmosSourceAccess
 
+if os.environ.get("FOUNDRY_T25_RECONCILE") == "1" and os.environ.get("FOUNDRY_T24_FAILURES") != "1":
+    raise ValueError("T25 reconciliation requires T24 failure recovery")
+
 app = df.DFApp()
 
 
@@ -37,10 +40,11 @@ def services():
                                    token("https://cosmos.azure.com"))
         query = None
         try:
-            if settings.get("FOUNDRY_T24_FAILURES") == "1":
+            if settings.get("FOUNDRY_T24_FAILURES") == "1" or settings.get("FOUNDRY_T25_RECONCILE") == "1":
                 from foundry_rag.job_failures import FailureQuery
                 query = FailureQuery(access.endpoint, identity)
                 access.failure_query = query
+                access.reconcile_client = query.client
             with BlobServiceClient(endpoint, identity, retry_total=0) as blobs:
                 yield (blobs, access, CosmosIngressStore(access), token, settings,
                        enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
@@ -50,7 +54,9 @@ def services():
 
 
 def registrations(body):
-    with services() as (blobs, _, store, _, settings, entries):
+    with services() as (blobs, access, store, token, settings, entries):
+        if settings.get("FOUNDRY_T25_RECONCILE") == "1":
+            return reconciliation_events(body, reconciler(blobs, access, store, token, settings, entries))
         return queue_refs(body, blobs=blobs, entries=entries, store=store,
                           pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
 
@@ -176,10 +182,55 @@ if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
             if not 0 < delivery.length <= 1024 * 1024:
                 raise ValueError("dead letter exceeds bound")
             raw = delivery.read(1024 * 1024 + 1)
-            with services() as (blobs, access, store, _, settings, entries):
+            with services() as (blobs, access, store, token, settings, entries):
                 def register(body):
+                    if settings.get("FOUNDRY_T25_RECONCILE") == "1":
+                        return reconciliation_events(body, reconciler(blobs, access, store, token, settings, entries))
                     return queue_refs(body, blobs=blobs, entries=entries, store=store,
                                       pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
                 consume_dead_letter(raw, register=register, journal=worker_journal(store, access), store=store)
         except Exception:
             raise RuntimeError("dead letter recording not confirmed") from None
+
+
+def reconciler(blobs, access, store, token, settings, entries):
+    from foundry_rag.reconciliation import BlobReconciler, ReconcileQueries
+    from foundry_rag.reconcile_cleanup import ArtifactCleaner
+    from foundry_rag.azure_search import SearchConfig
+    from foundry_rag.azure_search_publication import AzureSearchPublisher
+    config = SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
+                          int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536")),
+                          settings["FOUNDRY_EMBEDDING_VERSION"])
+    search = AzureSearchPublisher(config, token("https://search.azure.com"))
+    return BlobReconciler(blobs, entries, store, settings["FOUNDRY_PIPELINE_VERSION"],
+                          ReconcileQueries(access.reconcile_client),
+                          cleaner=ArtifactCleaner(blobs, search, store))
+
+
+def reconciliation_events(body, controller):
+    import json
+    if not isinstance(body, bytes) or not 0 < len(body) <= 1024 * 1024:
+        raise ValueError("invalid reconciliation delivery size")
+    events = json.loads(body)
+    events = events if isinstance(events, list) else [events]
+    if not 1 <= len(events) <= 64 or any(not isinstance(e, dict) for e in events):
+        raise ValueError("invalid reconciliation deliveries")
+    refs = {}
+    for event in events:
+        ref = controller.event(event)
+        if ref:
+            refs[ref.instance] = ref
+    return tuple(refs.values())
+
+
+if os.environ.get("FOUNDRY_T25_RECONCILE") == "1":
+    @app.timer_trigger(arg_name="tick", schedule="0 */5 * * * *", use_monitor=True)
+    @app.durable_client_input(client_name="client")
+    async def t25_reconcile(tick, client):
+        try:
+            with services() as (blobs, access, store, token, settings, entries):
+                controller = reconciler(blobs, access, store, token, settings, entries)
+                refs = await asyncio.to_thread(controller.inventory)
+            await dispatch(refs, client)
+        except Exception:
+            raise RuntimeError("source reconciliation not confirmed") from None

@@ -1,0 +1,389 @@
+"""Generated PDFs through Blob reconciliation, real publication adapters and fresh query gates."""
+
+from base64 import b64encode
+from copy import deepcopy
+from dataclasses import replace
+from hashlib import md5
+import json
+import re
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+from azure.core.exceptions import HttpResponseError, ResourceNotFoundError
+
+from foundry_rag.azure_blob import AzureBlob
+from foundry_rag.azure_blob_writer import AzureBlobWriter
+from foundry_rag.azure_search import AzureSearch, SearchConfig, SearchError
+from foundry_rag.azure_search_publication import AzureSearchPublisher
+from foundry_rag.blob_ingress import CosmosIngressStore, Enrollment, ingestion_job_id, source_id
+from foundry_rag.contracts import SourceVersion, Modality, digest
+from foundry_rag.cosmos_publication import CatalogError
+from foundry_rag.document_flow import DocumentQuery, ingest_document
+from foundry_rag.entra_api import Principal, document_app
+from foundry_rag.pdf_ingestion import publish_uploaded_pdf
+from foundry_rag.publication import PublicationError
+from foundry_rag.reconciliation import BlobReconciler, ReconcileQueries
+from foundry_rag.reconcile_cleanup import ArtifactCleaner
+from foundry_rag.source_access import CosmosSourceAccess
+from test_job_failures import WireDatabase
+from pdf_browser_fixture import make_pdf
+
+
+class ReconciliationTests(TestCase):
+    def setUp(self):
+        self.wire = WireDatabase(':memory:')
+        self.addCleanup(self.wire.db.close)
+        self.access = CosmosSourceAccess(self.wire.endpoint, self.wire.get_token, request=self.wire.request)
+        self.store = CosmosIngressStore(self.access)
+        self.entry = Enrollment('tenant', 'manuals', 'manuals/', 'readers')
+        self.name = 'manuals/' + 'a' * 32 + '.pdf'
+        self.source = source_id('fixture', self.name)
+        self.partition = digest('source', 'tenant', self.source)
+        self.user = Principal('tenant', 'viewer')
+        key = digest('reader', 'tenant', 'manuals', 'viewer')
+        self.grant = dict(id=key, sourceKey=key, tenant='tenant', collection='manuals',
+                          subject='viewer', policies=['readers'])
+        self.store.create('sources', self.grant)
+        self.current = 'v1'
+        self.inputs = {'v1': make_pdf('Document D score: 1.29')}
+        self.derived = {}
+        self.rows = {}
+        self.fail_delete = False
+        self.fail_write = False
+        self.input_failure = None
+        self.on_properties = None
+        self.fetches = self.model_calls = self.search_calls = self.preview_reads = 0
+        self.queries = SimpleNamespace(sources=lambda account: iter(self.records(True)),
+                                       jobs=lambda partition: iter(self.records(False, partition)))
+        self.blobs = SimpleNamespace(account_name='fixture', get_blob_client=self.client,
+                                      get_container_client=self.container)
+        config = SearchConfig('https://fixture.search.windows.net', 'chunks-dev', 2, 'fixture-v1')
+        self.search_writer = AzureSearchPublisher(config, lambda: 'fixture', post_json=self.post_search)
+        self.search_writer.reconciled = True
+        self.search = AzureSearch(config, lambda: 'fixture', post_json=self.post_search)
+        self.endpoint = 'https://fixture.blob.core.windows.net'
+        self.writer = AzureBlobWriter(self.endpoint, 'derived', lambda: 'fixture', put=self.put, get=self.get)
+        self.reader = AzureBlob(self.endpoint, frozenset({'derived'}), lambda: 'fixture', get=self.get)
+        self.cleaner = ArtifactCleaner(self.blobs, self.search_writer, self.store)
+        self.controller = BlobReconciler(self.blobs, [self.entry], self.store, 'pipeline1', self.queries,
+                                          cleaner=self.cleaner)
+        self.catalog = self.controller._catalog('tenant', self.source)
+        self.models = SimpleNamespace(config=SimpleNamespace(dimensions=2), embed=self.embed,
+                                      choose_quotes=self.quotes)
+        self.query = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                                   lambda version: self.access.can_read(self.user, 'manuals', version))
+
+    def records(self, sources, partition=None):
+        values = [json.loads(r[0]) for r in self.wire.db.execute('SELECT body FROM docs')]
+        return [r for r in values if r.get('account') == 'fixture' and r.get('container') == 'inputs'
+                and (r['id'] == r['sourceKey']) == sources and (partition is None or r['sourceKey'] == partition)
+                and 'kind' not in r]
+
+    def container(self, name):
+        if name == 'inputs':
+            return SimpleNamespace(url=self.endpoint + '/inputs', list_blobs=lambda **kw: iter(
+                [SimpleNamespace(name=self.name, is_current_version=True, deleted=False)] if self.current else []))
+        self.assertEqual(name, 'derived')
+        return SimpleNamespace(list_blobs=lambda **kw: iter([
+            SimpleNamespace(name=k, version_id='2026-12-17T08:00:00.1234567Z', etag='"derived1"')
+            for k in list(self.derived) if k.startswith(kw['name_starts_with'])]))
+
+    def client(self, container, name, version_id=None):
+        if container == 'derived':
+            def delete(**kwargs):
+                self.assertEqual(kwargs['etag'], '"derived1"')
+                self.derived.pop(name, None)
+            return SimpleNamespace(delete_blob=delete)
+        self.assertEqual((container, name), ('inputs', self.name))
+        version = version_id
+        def properties():
+            self.fetches += 1
+            if self.input_failure:
+                raise self.input_failure
+            selected = version or self.current
+            if selected is None:
+                raise ResourceNotFoundError('synthetic missing input')
+            result = SimpleNamespace(version_id=selected, etag='"' + selected + '"', size=len(self.inputs[selected]))
+            if self.on_properties:
+                action, self.on_properties = self.on_properties, None
+                action()
+            return result
+        def download(**kwargs):
+            self.assertEqual(kwargs['etag'], '"' + version + '"')
+            return SimpleNamespace(readall=lambda: self.inputs[version])
+        return SimpleNamespace(get_blob_properties=properties, download_blob=download)
+
+    def put(self, url, headers, data):
+        name = url.split('/derived/')[1]
+        if name in self.derived:
+            return 409, {}
+        self.derived[name] = data
+        return 201, {'Content-MD5': b64encode(md5(data, usedforsecurity=False).digest()).decode(),
+                     'ETag': '"derived1"', 'x-ms-version-id': '2026-12-17T08:00:00.1234567Z'}
+
+    def get(self, url, headers, length):
+        self.preview_reads += 1
+        name = url.split('/derived/')[1].split('?')[0]
+        raw = self.derived[name]
+        return (206 if 'x-ms-range' in headers else 200), {
+            'Content-Range': f'bytes 0-{len(raw)-1}/{len(raw)}', 'ETag': '"derived1"',
+            'x-ms-version-id': '2026-12-17T08:00:00.1234567Z'}, raw
+
+    def post_search(self, url, body, token, timeout):
+        self.search_calls += 1
+        if '/search.index?' in url:
+            values = []
+            for row in body['value']:
+                delete = row['@search.action'] == 'delete'
+                ok = not (self.fail_delete if delete else self.fail_write)
+                if ok:
+                    if delete:
+                        self.rows.pop(row['id'], None)
+                    else:
+                        self.rows[row['id']] = deepcopy(row)
+                values.append(dict(key=row['id'], status=ok, statusCode=(200 if delete else 201) if ok else 503))
+            return {'value': values}
+        predicate = body['filter']
+        rows = list(self.rows.values())
+        for field in ('tenant_id', 'source_id', 'source_key', 'access_policy_id', 'id'):
+            choices = re.findall(r'\b' + field + r" eq '([^']*)'", predicate)
+            if choices:
+                rows = [r for r in rows if r.get(field) in choices]
+        return {'value': sorted(rows, key=lambda r: r['id'])[body.get('skip', 0):][:body.get('top', 200)]}
+
+    def embed(self, texts):
+        self.model_calls += 1
+        return [[.1, .2] for _ in texts]
+
+    def quotes(self, *, evidence, **kwargs):
+        self.model_calls += 1
+        return [{'evidence_id': e['evidence_id'], 'quote': e['untrusted_text']} for e in evidence[:1]]
+
+    def publish(self, ref):
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        entry = next(e for e in self.controller.entries if e.policy == job['policy'])
+        def publish(source, chunks, catalog):
+            ingest_document(source, chunks, catalog=catalog, blob_writer=self.writer,
+                            search_writer=self.search_writer, embed=self.models.embed,
+                            expected_revision=catalog.revision())
+        return publish_uploaded_pdf(job, entry, blobs=self.blobs, catalog_for=lambda _: self.catalog, publish=publish)
+
+    def event(self, kind='Created', etag='v1'):
+        return {'eventType': 'Microsoft.Storage.Blob' + kind,
+                'subject': '/blobServices/default/containers/inputs/blobs/' + self.name,
+                'data': {'url': self.endpoint + '/inputs/' + self.name, 'eTag': etag}}
+
+    def begin(self):
+        ref, = self.controller.inventory()
+        self.assertEqual(self.publish(ref), 'published')
+        self.controller.inventory()
+        result = self.query.query('What is the score?')
+        self.assertFalse(result.abstained)
+        return ref, result.claims[0].evidence_id
+
+    def test_out_of_order_updates_duplicate_events_and_dropped_delete_converge(self):
+        old, old_evidence = self.begin()
+        self.inputs['v2'] = make_pdf('Document D score: 2.58')
+        self.current = 'v2'
+        new = self.controller.event(self.event(etag='v1'))  # Late v1 delivery discovers actual v2.
+        self.assertNotEqual(old, new)
+        self.assertEqual(self.controller.event(self.event(etag='v1')), new)
+        with self.assertRaisesRegex(ValueError, 'obsolete'):
+            self.publish(old)
+        self.fail_write = True
+        with self.assertRaises(PublicationError):
+            self.publish(new)
+        self.assertEqual(self.catalog.active_source().version, 'v1')
+        self.assertIsNotNone(self.query.resolve(old_evidence))
+        self.fail_write = False
+        self.publish(new)
+        self.controller.inventory()
+        self.assertEqual(self.catalog.active_source().version, 'v2')
+        self.assertIsNone(self.query.resolve(old_evidence))
+        self.assertTrue(all(r['source_version'] == 'v2' for r in self.rows.values()))
+        self.assertEqual(self.store.lookup_job(old.source_key, old.job_id)['reconciliation_reason'], 'superseded')
+        self.assertEqual(self.store.lookup_job(new.source_key, new.job_id)['status'], 'ready')
+        self.current = None  # No delete event at all.
+        self.assertEqual(self.controller.inventory(), ())
+        self.assertIsNone(self.catalog.active_source())
+        self.assertFalse(self.access.allowed(self.user, 'manuals', self.source))
+        calls = self.search_calls, self.preview_reads, self.model_calls
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.assertIsNone(self.query.resolve(old_evidence))
+        self.assertEqual(calls, (self.search_calls, self.preview_reads, self.model_calls))
+        self.assertEqual(self.rows, {})
+        self.assertEqual(self.derived, {})
+        self.assertEqual(self.controller.event(self.event('Deleted')), None)
+        with self.assertRaisesRegex(ValueError, 'obsolete'):
+            self.publish(new)
+
+    def test_policy_change_same_blob_gets_new_epoch_and_never_revives_admin_revocation(self):
+        old, evidence = self.begin()
+        self.controller.entries = [replace(self.entry, policy='operators')]
+        new, = self.controller.inventory()
+        self.assertNotEqual(new, old)
+        self.assertIsNone(self.catalog.active_source())
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.assertIsNone(self.query.resolve(evidence))
+        self.publish(new)
+        self.assertEqual(self.catalog.active_source().access_policy_id, 'operators')
+        self.assertTrue(self.query.query('What is the score?').abstained)  # Reader grant still old policy.
+        self.grant['policies'] = ['operators']
+        # Server-owned grant change, conditional in the fixture.
+        row = self.access._read(self.grant['id'])
+        headers = {'x-ms-documentdb-partitionkey': json.dumps([row['id']]), 'If-Match': row['_etag']}
+        self.wire.request('PUT', '/sources/' + row['id'], headers, json.dumps(self.grant).encode())
+        self.assertFalse(self.query.query('What is the score?').abstained)
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.controller.inventory()
+        self.assertTrue(self.catalog.is_revoked())
+        self.assertEqual(self.rows, {})
+        self.assertEqual(self.derived, {})
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.assertIsNone(self.query.resolve(evidence))
+
+    def test_late_delete_cannot_delete_recreated_input_and_cleanup_retries_safely(self):
+        old, evidence = self.begin()
+        self.current = None
+        self.fail_delete = True
+        with self.assertRaises(SearchError):
+            self.controller.inventory()
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.assertIsNone(self.query.resolve(evidence))
+        self.fail_delete = False
+        self.controller.inventory()
+        self.inputs['v3'] = make_pdf('Recreated current document.')
+        self.current = 'v3'
+        ref = self.controller.event(self.event('Deleted', 'v1'))
+        self.publish(ref)
+        self.controller.inventory()
+        self.assertEqual(self.catalog.active_source().version, 'v3')
+        self.assertTrue(self.rows)
+
+    def test_stale_controller_cas_and_transient_blob_errors_do_not_revoke(self):
+        self.begin()
+        self.inputs['v2'] = make_pdf('New generation evidence.')
+        def newer_observation():
+            self.current = 'v2'
+            source = SourceVersion('tenant', self.source, 'v2', 'readers', Modality.PDF)
+            self.catalog.observe(source, 'v2', 'pipeline1', self.catalog.revision())
+        self.on_properties = newer_observation
+        ref = self.controller.event(self.event())
+        self.assertEqual(self.store.lookup_job(ref.source_key, ref.job_id)['version'], 'v2')
+        before = self.catalog.desired()
+        self.input_failure = HttpResponseError('synthetic permission denied')
+        with self.assertRaises(HttpResponseError):
+            self.controller.inventory()
+        self.assertEqual(self.catalog.desired(), before)
+        self.assertEqual(self.catalog.active_source().version, 'v1')
+
+    def test_unenrollment_and_invalid_locations_fail_closed(self):
+        self.begin()
+        before = self.fetches
+        bad = self.event()
+        bad['data']['url'] = 'https://attacker.invalid/inputs/' + self.name
+        with self.assertRaises(ValueError):
+            self.controller.event(bad)
+        self.assertEqual(before, self.fetches)
+        self.controller.entries = []
+        self.controller.inventory()
+        self.assertIsNone(self.catalog.active_source())
+        self.assertEqual(before, self.fetches)
+        self.assertFalse(self.access.allowed(self.user, 'manuals', self.source))
+
+    def test_revocation_during_query_and_api_no_store_cover_existing_candidate_reuse(self):
+        _, evidence = self.begin()
+        original = self.models.choose_quotes
+        def revoke(**kwargs):
+            result = original(**kwargs)
+            self.catalog.revoke(self.catalog.revision())
+            return result
+        self.models.choose_quotes = revoke
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.assertIsNone(self.query.resolve(evidence))
+        app = document_app(SimpleNamespace(authenticate=lambda _: self.user), allowed=self.access.allowed,
+                           load_status=self.access.status, open_catalog=self.access.open_catalog,
+                           can_read=self.access.can_read, search=self.search, blob=self.reader, models=self.models)
+        captured = []
+        result = app({'REQUEST_METHOD': 'GET', 'PATH_INFO': '/v1/collections/manuals/sources/' + self.source +
+                      '/citations/' + evidence}, lambda status, headers: captured.append((status, dict(headers))))
+        self.assertTrue(captured[0][0].startswith('404'))
+        self.assertEqual(captured[0][1]['Cache-Control'], 'no-store')
+        self.assertNotIn(b'1.29', b''.join(result))
+
+    def test_missing_or_extra_search_rows_rebuild_with_persisted_reset_after_failure(self):
+        old, evidence = self.begin()
+        row = deepcopy(next(iter(self.rows.values())))
+        self.rows.clear()
+        row['id'] = 'f' * 64
+        self.rows[row['id']] = row  # Unexpected row, not just a missing write.
+        self.fail_delete = True
+        with self.assertRaises(SearchError):
+            self.controller.inventory()
+        self.assertTrue(self.catalog.desired()['reset'])
+        self.assertIsNone(self.catalog.active_source())
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        with self.assertRaisesRegex(ValueError, 'obsolete'):
+            self.publish(old)
+        self.fail_delete = False
+        new, = self.controller.inventory()
+        self.assertNotEqual(old, new)
+        self.assertNotIn('reset', self.catalog.desired())
+        self.assertEqual(self.rows, {})
+        self.publish(new)
+        self.controller.inventory()
+        self.assertFalse(self.query.query('What is the score?').abstained)
+        self.assertTrue(self.cleaner.verify(self.catalog.active_manifest()))
+
+    def test_corrupt_index_content_cannot_pass_manifest_verification(self):
+        self.begin()
+        next(iter(self.rows.values()))['text'] = 'Corrupt replacement text.'
+        self.assertFalse(self.cleaner.verify(self.catalog.active_manifest()))
+        ref, = self.controller.inventory()
+        self.assertIsNone(self.catalog.active_source())
+        self.publish(ref)
+        self.assertTrue(self.cleaner.verify(self.catalog.active_manifest()))
+
+    def test_staged_worker_loses_activation_when_newer_observation_wins(self):
+        ref, = self.controller.inventory()
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        source = SourceVersion('tenant', self.source, 'v1', 'readers', Modality.PDF)
+        self.catalog.fence_epoch = job['reconcile_epoch']
+        revision = self.catalog.stage(source, self.catalog.revision())
+        from foundry_rag.pdf_ingestion import extract_pdf
+        from foundry_rag.azure_blob import BlobSlice
+        chunks = extract_pdf(self.inputs['v1'], source)
+        previews = [BlobSlice(c.citation.key, 'derived', 'synthetic/preview',
+                             '2026-12-17T08:00:00.1234567Z', '"v1"', 0, 10) for c in chunks]
+        candidate = self.catalog.candidate(source, chunks, previews)
+        self.current = 'v2'
+        self.inputs['v2'] = make_pdf('New version evidence.')
+        self.controller.event(self.event())
+        self.assertFalse(candidate.activate(source, revision, frozenset(c.key for c in chunks), 'fixture-v1'))
+        self.assertIsNone(self.catalog.stage(source, self.catalog.revision()))
+
+    def test_interrupted_observation_binding_write_is_repaired_without_reopening_deleted_content(self):
+        self.begin()
+        self.current = None
+        with patch.object(self.controller, '_binding', side_effect=CatalogError('synthetic interruption')):
+            with self.assertRaises(CatalogError):
+                self.controller.inventory()
+        self.assertIsNone(self.catalog.active_source())
+        self.assertTrue(self.query.query('What is the score?').abstained)
+        self.controller.inventory()
+        self.assertFalse(self.access.allowed(self.user, 'manuals', self.source))
+        self.assertEqual(self.rows, {})
+        self.assertEqual(self.derived, {})
+
+    def test_native_queries_use_parameterized_account_and_job_partition(self):
+        client = Mock()
+        query = ReconcileQueries(client)
+        query.sources('fixture')
+        query.jobs(self.partition)
+        db = client.get_database_client.return_value
+        self.assertEqual(db.get_container_client.call_args_list[0].args, ('sources',))
+        calls = db.get_container_client.return_value.query_items.call_args_list
+        self.assertEqual(calls[0].kwargs['parameters'], [{'name': '@account', 'value': 'fixture'}])
+        self.assertTrue(calls[0].kwargs['enable_cross_partition_query'])
+        self.assertEqual(calls[1].kwargs['partition_key'], self.partition)

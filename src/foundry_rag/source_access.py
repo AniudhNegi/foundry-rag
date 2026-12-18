@@ -42,7 +42,8 @@ class CosmosSourceAccess:
                 or not all(isinstance(policy, str) and policy.strip() for policy in grant["policies"])):
             return None
         binding = self._binding(tenant, collection, source)
-        if binding and binding["policy"] in grant["policies"]:
+        if binding and binding["policy"] in grant["policies"] and not (
+                binding.get("reconciled") and binding.get("current_version") is None):
             return binding
         return None
 

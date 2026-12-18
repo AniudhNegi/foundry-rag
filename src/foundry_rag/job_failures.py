@@ -5,7 +5,7 @@ import re
 from itertools import islice
 
 from .contracts import digest, SourceState
-from .blob_ingress import source_id
+from .blob_ingress import source_id, ingestion_job_id
 from .cosmos_publication import CatalogError, cosmos_headers, _ETAG, _ENDPOINT
 from .durable_pdf_worker import PdfJobRef
 
@@ -184,7 +184,7 @@ def eligible(ref, *, store, access, blobs, entries, pipeline):
     source = source_id(blobs.account_name, job["name"])
     if (job.get("container") != "inputs" or job.get("source") != source
             or ref.source_key != digest("source", entry.tenant, source)
-            or ref.job_id != digest(digest(entry.tenant, source, job.get("version")), pipeline)):
+            or ref.job_id != ingestion_job_id(entry.tenant, source, job.get("version"), pipeline, job.get("reconcile_epoch"))):
         return False
     binding = access.source_binding(entry.tenant, entry.collection, job["source"])
     if not binding or any(binding.get(k) != job.get(k) for k in
@@ -193,6 +193,11 @@ def eligible(ref, *, store, access, blobs, entries, pipeline):
     catalog = access.open_catalog(entry.tenant, entry.collection, job["source"])
     if catalog is None or catalog.is_revoked():
         return False
+    if job.get("reconcile_epoch") is not None:
+        from .contracts import SourceVersion, Modality
+        version = SourceVersion(entry.tenant, source, job["version"], entry.policy, Modality.PDF)
+        if not catalog.permits(version, job["reconcile_epoch"]):
+            return False
     properties = blobs.get_blob_client("inputs", job["name"]).get_blob_properties()
     return (blobs.account_name == job["account"] and properties.version_id == job["version"]
             and properties.etag.strip('"') == job["etag"])

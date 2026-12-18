@@ -113,7 +113,24 @@ class CosmosPublicationCatalog:
                        for field in ("staged", "active"))
                 or not isinstance(row.get("_etag"), str) or not _ETAG.fullmatch(row["_etag"])):
             raise CatalogError("Cosmos publication record was malformed")
-        return {field: row[field] for field in fields}, row["_etag"]
+        result = {field: row[field] for field in fields}
+        if "desired" in row:
+            desired = row["desired"]
+            if desired is not None:
+                try:
+                    value = {k: desired[k] for k in ("tenant_id", "source_id", "version", "access_policy_id")}
+                    value["modality"] = Modality(desired["modality"])
+                    self._check_source(SourceVersion(**value))
+                    require_text(desired["input_etag"], "input ETag")
+                    require_text(desired["pipeline"], "pipeline")
+                    if type(desired["epoch"]) is not int or desired["epoch"] < 1 or desired["epoch"] != row.get("epoch"):
+                        raise ValueError
+                except (ValueError, TypeError, KeyError):
+                    raise CatalogError("invalid reconciliation fence") from None
+            if type(row.get("epoch")) is not int or row["epoch"] < 1:
+                raise CatalogError("invalid reconciliation epoch")
+            result.update(desired=desired, epoch=row["epoch"])
+        return result, row["_etag"]
 
     def _read(self):
         status, row = self._call("GET")
@@ -148,13 +165,77 @@ class CosmosPublicationCatalog:
         row, _ = self._read()
         return bool(row and row["revoked"])
 
+    def observe(self, source, etag, pipeline, expected_revision):
+        """Trusted reconciler: fence older jobs without reversing explicit revocation."""
+        if source is not None:
+            self._check_source(source)
+            require_text(etag, "input ETag")
+            require_text(pipeline, "pipeline")
+        row, revision = self._read()
+        if revision != expected_revision:
+            return None
+        if row and row["revoked"]:
+            return row
+        row = row or {"id": self.key, "sourceKey": self.key, "revoked": False,
+                      "active": None, "staged": None}
+        wanted = {**_source(source), "input_etag": etag, "pipeline": pipeline} if source else None
+        previous = row.get("desired")
+        if "desired" in row and (previous is None if wanted is None else
+                previous is not None and {k: v for k, v in previous.items() if k not in {"epoch", "reset"}} == wanted):
+            return row
+        epoch = row.get("epoch", 0) + 1
+        row.update(desired={**wanted, "epoch": epoch} if wanted else None, epoch=epoch, staged=None)
+        if (wanted is None or (row["active"] and any(
+                row["active"]["source"].get(k) != wanted[k]
+                for k in ("access_policy_id", "modality")))):
+            row["active"] = None
+        return row if self._write(row, revision) is not None else None
+
+    def rebuild(self, expected_revision):
+        """Fence a damaged current index before a fresh generation can repair it."""
+        row, revision = self._read()
+        if (revision != expected_revision or not row or row["revoked"]
+                or not row.get("desired")):
+            return False
+        row["epoch"] += 1
+        row["desired"]["epoch"] = row["epoch"]
+        row["desired"]["reset"] = True
+        row.update(active=None, staged=None)
+        return self._write(row, revision) is not None
+
+    def complete_reset(self, expected_revision):
+        row, revision = self._read()
+        if (revision != expected_revision or not row or row["revoked"]
+                or not row.get("desired") or not row["desired"].get("reset")):
+            return False
+        row["desired"].pop("reset")
+        return self._write(row, revision) is not None
+
+    def desired(self):
+        row, _ = self._read()
+        return None if not row or row["revoked"] else row.get("desired")
+
+    def permits(self, source, epoch=None):
+        row, _ = self._read()
+        return self._permits(row, source, epoch)
+
+    @staticmethod
+    def _permits(row, source, epoch=None):
+        if row and row["revoked"]:
+            return False
+        if row is None or "desired" not in row:
+            return epoch is None
+        desired = row["desired"]
+        return bool(desired and not desired.get("reset") and all(desired.get(k) == v for k, v in _source(source).items())
+                    and epoch is not None and desired["epoch"] == epoch)
+
     def stage(self, source, expected_revision):
         """Trusted control-plane operation, after source authorization; returns a new revision."""
         self._check_source(source)
         if source.state is not SourceState.STAGED:
             raise ValueError("only a staged source can enter publication")
         row, revision = self._read()
-        if revision != expected_revision or (row and row["revoked"]):
+        if revision != expected_revision or not self._permits(row, source, getattr(self, "fence_epoch", None)):
             return None
         if row is None:
             row = {"id": self.key, "sourceKey": self.key, "revoked": False, "active": None}
@@ -185,7 +266,7 @@ class CosmosPublicationCatalog:
 
     def _activate(self, candidate, expected_revision, embedding_version):
         row, revision = self._read()
-        if (not row or row["revoked"] or revision != expected_revision
+        if (not row or not self._permits(row, candidate.source, getattr(self, "fence_epoch", None)) or revision != expected_revision
                 or row["staged"] != _source(candidate.source)):
             return False
         row["active"] = {"source": _source(candidate.source), "embeddingVersion": embedding_version,
@@ -209,6 +290,12 @@ class CosmosPublicationCatalog:
         if not row or row["revoked"] or row["active"] is None:
             return None, None
         active = row["active"]
+        desired = row.get("desired")
+        if not isinstance(active.get("source"), dict):
+            raise CatalogError("Cosmos active source was malformed")
+        if "desired" in row and (desired is None or desired.get("reset")
+                or active.get("source", {}).get("access_policy_id") != desired["access_policy_id"]):
+            return None, None
         try:
             fields = dict(active["source"])
             fields["modality"] = Modality(fields["modality"])

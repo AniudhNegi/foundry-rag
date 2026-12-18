@@ -24,6 +24,15 @@ These choices specify the intended system. Implementation and deployment status 
 | Replay preserves input identity | Correcting document bytes creates a new registered version/job. Correcting provider configuration can replay the failed immutable job with its original trace and checkpoints. |
 | Native Cosmos SDK for failure queries | Handle ordered cross-partition continuation for the bounded outbox scan and partition-scoped source history. Point reads/writes retain existing Strong/CAS semantics. |
 
+## T25 reconciliation choices
+
+| Choice | Reason and scope |
+|---|---|
+| Current Blob properties plus publication epoch | Events may be duplicated, late or missing. A pre-read publication ETag and conditional desired-state observation fence stale workers and preserve immutable job identities. |
+| Keep a complete version only while its policy remains valid | Same-policy replacements preserve availability; absence, removed enrollment and policy changes clear active evidence. Reconciliation never reverses an administrative revoke. |
+| Persistent reset before Search repair | Damaged active manifests are withdrawn before deletion/reindexing. A failed cleanup resumes with the same epoch instead of publishing over unknown rows. |
+| Retain active/desired version namespaces; delete obsolete versions | Scope cleanup to registered source versions and job checkpoints. Keep idempotency records and honor storage retention; no answer cache is introduced. Serialized controllers remain a deployment requirement. |
+
 ## Open decisions
 
 | Question | Inputs and resolution task |

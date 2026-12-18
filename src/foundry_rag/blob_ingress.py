@@ -51,6 +51,29 @@ def source_id(account, name):
     return digest(account, "inputs", name)
 
 
+def ingestion_job_id(tenant, source, version, pipeline, epoch=None):
+    if epoch is not None and (type(epoch) is not int or epoch < 1):
+        raise ValueError("invalid reconciliation epoch")
+    key = digest(tenant, source, version)
+    return digest(key, pipeline) if epoch is None else digest(key, pipeline, "reconcile", epoch)
+
+
+def event_location(event, container):
+    """Validate an enrolled storage location without dereferencing event-supplied URLs."""
+    subject = event["subject"]
+    parsed, expected = urlsplit(event["data"]["url"]), urlsplit(container.url)
+    base = expected.path.rstrip("/") + "/"
+    if (not subject.startswith(_SUBJECT) or
+            (parsed.scheme, parsed.netloc) != (expected.scheme, expected.netloc)
+            or parsed.query or parsed.fragment or not parsed.path.startswith(base)):
+        raise ValueError("unexpected event location")
+    encoded = parsed.path[len(base):]
+    name = unquote(encoded)
+    if subject[len(_SUBJECT):] not in (name, encoded):
+        raise ValueError("event subject mismatch")
+    return name
+
+
 def issue_upload(service, name):
     now = datetime.now(timezone.utc)
     start, end = now - timedelta(minutes=2), now + timedelta(minutes=15)
