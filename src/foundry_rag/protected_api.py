@@ -12,6 +12,8 @@ from .source_access import CosmosSourceAccess
 
 
 def from_settings(settings, *, reranker=None, developer_ui=False):
+    if settings.get("FOUNDRY_T24_FAILURES") == "1" and "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
+        raise ValueError("failure control requires source enrollments")
     def token(resource):
         return container_apps_token_provider(settings, resource=resource)
 
@@ -40,9 +42,25 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
         reader = upload_routes(reader, writers, access, blob_service(settings),
                                enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
                                private_pdf=developer_ui or settings.get("FOUNDRY_PRIVATE_PDF_UPLOAD") == "1")
+        if settings.get("FOUNDRY_T24_FAILURES") == "1":
+            from .blob_ingress import CosmosIngressStore
+            from .failure_api import failure_routes
+            from .job_failures import FailureJournal, FailureQuery, eligible
+            from azure.identity import ManagedIdentityCredential
+
+            service = blob_service(settings)
+            access.failure_query = FailureQuery(access.endpoint,
+                                                ManagedIdentityCredential(client_id=settings["AZURE_CLIENT_ID"]))
+            store = CosmosIngressStore(access)
+            def replay_allowed(ref):
+                return eligible(ref, store=store, access=access, blobs=service,
+                                entries=enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
+                                pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+            reader = failure_routes(reader, readers=tokens, writers=writers, access=access,
+                                    journal=FailureJournal(store), replay_allowed=replay_allowed)
     if developer_ui:
         from .browser_flow import browser_flow
-        return browser_flow(reader)
+        return browser_flow(reader, failures=settings.get("FOUNDRY_T24_FAILURES") == "1")
     return reader
 
 

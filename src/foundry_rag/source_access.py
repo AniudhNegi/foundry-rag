@@ -53,6 +53,14 @@ class CosmosSourceAccess:
                     and all(isinstance(value, str) and value.strip() for value in grant["policies"])
                     and policy in grant["policies"])
 
+    def can_replay(self, principal, collection, policy):
+        grant = self._read(digest("operator", principal.tenant_id, collection, principal.object_id))
+        return bool(grant and grant.get("tenant") == principal.tenant_id
+                    and grant.get("collection") == collection and grant.get("subject") == principal.object_id
+                    and isinstance(grant.get("policies"), list)
+                    and all(isinstance(p, str) and p.strip() for p in grant["policies"])
+                    and policy in grant["policies"])
+
     def status(self, principal, collection, source):
         row = self._authorized(principal, collection, source)
         if row is None:

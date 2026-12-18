@@ -61,6 +61,8 @@ def app(tenant, client, audience, connect=None):
         b"Local developer test. Use short-lived test tokens. This page does not sign in to Entra.",
         b"Synthetic T22 test. Use only the generated test PDF.",
     )
+    html = html.replace(b'<button type="button" id="failures" data-enabled="1">Check failures</button>\n', b"")
+    html = html.replace(b'<div id="failure-list" aria-live="polite"></div>\n', b"")
     start = html.index(b'<section aria-labelledby="session">')
     end = html.index(b"</section>", start) + len(b"</section>")
     html = html[:start] + (

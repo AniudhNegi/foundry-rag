@@ -18,6 +18,8 @@ _HTML = b"""<!doctype html>
 <label>PDF <input type="file" id="file" accept=".pdf,application/pdf"></label>
 <button type="button" id="upload">Upload PDF</button>
 <button type="button" id="check">Check status</button>
+<button type="button" id="failures" data-enabled="1">Check failures</button>
+<div id="failure-list" aria-live="polite"></div>
 </section>
 <section aria-labelledby="ask-section"><h2 id="ask-section">Ask</h2>
 <label>Question <textarea id="question" maxlength="2048"></textarea></label>
@@ -35,10 +37,13 @@ _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")
              "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")]
 
 
-def browser_flow(api):
+def browser_flow(api, *, failures=False):
     """Mount the developer shell; API auth still controls every document request."""
     script = files(__package__).joinpath("foundry_flow.js").read_bytes()
-    assets = {"/": ("text/html; charset=utf-8", _HTML),
+    html = _HTML if failures else _HTML.replace(
+        b'<button type="button" id="failures" data-enabled="1">Check failures</button>\n', b"",
+    ).replace(b'<div id="failure-list" aria-live="polite"></div>\n', b"")
+    assets = {"/": ("text/html; charset=utf-8", html),
               "/assets/foundry-flow.js": ("text/javascript; charset=utf-8", script)}
 
     def app(environ, start_response):

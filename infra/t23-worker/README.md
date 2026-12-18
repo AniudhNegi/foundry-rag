@@ -34,3 +34,9 @@ provider hint, reuse of three saved ranges and one publication of 17 pages.
 The real workbook's 133-page crash/recovery test ran only on the Mac. No Azure
 deployment, credentials, private data, or production infrastructure was involved.
 This does not validate the cloud identity, network or multi-host topology.
+
+## Optional failure recovery
+
+The default-off T24 flag adds persisted terminal outcomes, failed Event Grid
+delivery consumption and an operator replay outbox. See
+[T24 configuration, acceptance evidence and release gates](../../context/T24_FAILURE_REPLAY.md).

@@ -15,6 +15,15 @@ These choices specify the intended system. Implementation and deployment status 
 | Redacted API request spans during T22 acceptance | Record trace IDs, hashed route identity, duration and outcome so acceptance requests can be located in console logs. Persistent monitoring and distributed propagation remain later tasks. |
 | Service Bus selects the disposable private-services subnet and trusted Event Grid service | Azure rejects Enabled/Deny with no network rules. Configure the subnet service endpoint and one explicit rule, while worker traffic uses Private Link. General public clients stay denied. |
 
+## T24 failure recovery choices
+
+| Choice | Reason and scope |
+|---|---|
+| Strong point reads and conditional Jobs replay outbox | Reserve one bounded generation per immutable job before dispatch; retries reuse a deterministic Durable instance. Retain the T23 serialized-starter deployment gate. |
+| Separate server-owned operator grant | Upload/write scope alone must not authorize job replay; current reader access, policy, enrollment and Blob version remain required. |
+| Replay preserves input identity | Correcting document bytes creates a new registered version/job. Correcting provider configuration can replay the failed immutable job with its original trace and checkpoints. |
+| Native Cosmos SDK for failure queries | Handle ordered cross-partition continuation for the bounded outbox scan and partition-scoped source history. Point reads/writes retain existing Strong/CAS semantics. |
+
 ## Open decisions
 
 | Question | Inputs and resolution task |

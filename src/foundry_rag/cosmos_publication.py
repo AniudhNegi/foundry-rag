@@ -144,6 +144,10 @@ class CosmosPublicationCatalog:
         """Read the current ETag before a trusted control-plane mutation."""
         return self._read()[1]
 
+    def is_revoked(self):
+        row, _ = self._read()
+        return bool(row and row["revoked"])
+
     def stage(self, source, expected_revision):
         """Trusted control-plane operation, after source authorization; returns a new revision."""
         self._check_source(source)

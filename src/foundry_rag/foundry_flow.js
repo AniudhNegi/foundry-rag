@@ -3,7 +3,7 @@
 const el = (id) => document.getElementById(id);
 const status = (message) => { el("status").textContent = message; };
 const clear = () => { el("claims").replaceChildren(); el("preview").textContent = ""; };
-const controls = ["read", "write", "collection", "source", "file", "question", "upload", "check", "ask"];
+const controls = ["read", "write", "collection", "source", "file", "question", "upload", "check", "ask", "failures"].filter(id => el(id));
 const part = (id, pattern) => {
     const value = el(id).value.trim();
     if (!pattern.test(value)) throw new Error("Enter a valid " + id + ".");
@@ -18,6 +18,7 @@ for (const id of ["read", "collection", "source"]) {
         readySource = null;
         el("ask").disabled = true;
         clear();
+        el("failure-list")?.replaceChildren();
         status("Check the selected source status.");
     });
 }
@@ -82,6 +83,12 @@ el("check").addEventListener("click", () => run(async () => {
         status(result.status === "failed" ? "Processing failed." : "Source access revoked.");
     } else {
         status("Processing. Check status again shortly.");
+        if (el("failures")?.dataset?.enabled === "1") {
+            const history = await request(base + "/failures", "read");
+            const failure = Array.isArray(history.failures)
+                ? history.failures.find(item => item.phase === "failed") : null;
+            if (failure) status("Processing failed: " + failure.message + " Check failures for replay options.");
+        }
     }
 }));
 
@@ -121,4 +128,35 @@ el("ask").addEventListener("click", () => run(async () => {
         el("claims").append(quote, button);
     }
     status(el("claims").childElementCount ? "Answer with citations." : "No valid citations were returned.");
+}));
+
+el("failures")?.addEventListener("click", () => run(async () => {
+    const base = sourcePath();
+    el("failure-list").replaceChildren();
+    const result = await request(base + "/failures", "read");
+    if (!Array.isArray(result.failures) || result.failures.length > 20) {
+        throw new Error("Failure history is unavailable.");
+    }
+    for (const item of result.failures) {
+        if (!/^[a-f0-9]{64}$/.test(item.job_id) || !Number.isInteger(item.generation)) continue;
+        const text = document.createElement("p");
+        text.textContent = item.phase + ": " + item.message + " (Trace " + item.trace_id + ")";
+        el("failure-list").append(text);
+        if (result.can_replay === true && item.phase === "failed" && item.generation < 3) {
+            const button = document.createElement("button");
+            button.textContent = "Replay job " + item.job_id.slice(0, 8);
+            button.addEventListener("click", () => run(async () => {
+                if (sourcePath() !== base) throw new Error("Check failures for the selected source first.");
+                clear();
+                readySource = null;
+                await request(base + "/failures/" + item.job_id + "/replay", "write", {
+                    generation: item.generation,
+                });
+                button.disabled = true;
+                status("Replay accepted. Check failures for progress.");
+            }));
+            el("failure-list").append(button);
+        }
+    }
+    status(result.failures.length ? "Job history loaded." : "No recorded failures for this source.");
 }));

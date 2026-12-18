@@ -39,3 +39,13 @@ class BrowserFlowTests(unittest.TestCase):
              str(Path(flow.__file__).with_name("foundry_flow.js"))],
             check=True, timeout=10,
         )
+
+    @unittest.skipUnless(shutil.which("node"), "Node is required for the browser script fixture")
+    def test_sources_failure_panel_and_operator_replay(self):
+        subprocess.run(
+            ["node", str(Path(__file__).with_name("failure_flow_fixture.cjs")),
+             str(Path(flow.__file__).with_name("foundry_flow.js"))], check=True, timeout=10,
+        )
+        page = b"".join(flow.browser_flow(lambda *_: [], failures=True)(
+            {"PATH_INFO": "/", "REQUEST_METHOD": "GET"}, lambda *_: None))
+        self.assertIn(b'id="failures"', page)

@@ -35,9 +35,18 @@ def services():
 
         access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"],
                                    token("https://cosmos.azure.com"))
-        with BlobServiceClient(endpoint, identity, retry_total=0) as blobs:
-            yield (blobs, access, CosmosIngressStore(access), token, settings,
-                   enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
+        query = None
+        try:
+            if settings.get("FOUNDRY_T24_FAILURES") == "1":
+                from foundry_rag.job_failures import FailureQuery
+                query = FailureQuery(access.endpoint, identity)
+                access.failure_query = query
+            with BlobServiceClient(endpoint, identity, retry_total=0) as blobs:
+                yield (blobs, access, CosmosIngressStore(access), token, settings,
+                       enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]))
+        finally:
+            if query is not None:
+                query.close()
 
 
 def registrations(body):
@@ -60,6 +69,9 @@ async def t23_queue(msg: func.ServiceBusMessage, client):
 
 @app.orchestration_trigger(context_name="context")
 def t23_durable_pdf(context):
+    if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
+        from foundry_rag.failure_worker import tracked_orchestration
+        return (yield from tracked_orchestration(context))
     return (yield from orchestrate_publication(context))
 
 
@@ -85,3 +97,89 @@ def t23_publish_pdf(reference):
     except Exception:
         # Durable retries only the allowlisted transient failures defined by the worker.
         return {"state": "failed", "reason": "processing_failed"}
+
+
+# Default-off: deployment requires the additional, documented Jobs/control permissions.
+if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
+    import json
+    import logging
+    from foundry_rag.failure_worker import (
+        consume_dead_letter, drain_replays, traced_attempt, tracked_orchestration,
+    )
+    from foundry_rag.job_failures import eligible, worker_journal
+
+    @app.orchestration_trigger(context_name="context")
+    def t24_replay_pdf(context):
+        payload = context.get_input()
+        generation = payload["generation"]
+        if type(generation) is not int or not 1 <= generation <= 3:
+            raise ValueError("invalid replay generation")
+
+        class ReferenceContext:
+            def get_input(self):
+                return {k: payload[k] for k in ("source_key", "job_id")}
+
+            def __getattr__(self, name):
+                return getattr(context, name)
+
+        return (yield from tracked_orchestration(ReferenceContext(), generation))
+
+    @app.activity_trigger(input_name="payload")
+    def t24_publish_pdf(payload):
+        try:
+            ref = PdfJobRef(payload["source_key"], payload["job_id"])
+            with services() as (blobs, access, store, token, settings, entries):
+                journal = worker_journal(store, access)
+
+                def process():
+                    if not eligible(ref, store=store, access=access, blobs=blobs,
+                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"]):
+                        return {"state": "failed", "reason": "job_not_enrolled"}
+                    return run_publication(
+                        ref, store=store, entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"],
+                        source_binding=lambda job, entry: eligible(
+                            ref, store=store, access=access, blobs=blobs, entries=entries,
+                            pipeline=settings["FOUNDRY_PIPELINE_VERSION"]),
+                        processor=private_pdf_processor(settings, blobs, access, token_for=token),
+                    )
+
+                return traced_attempt(ref, payload["generation"], payload["attempt"], journal,
+                                      process, lambda row: logging.info(json.dumps(row)))
+        except Exception:
+            return {"state": "failed", "reason": "processing_failed"}
+
+    @app.activity_trigger(input_name="payload")
+    def t24_terminal(payload):
+        try:
+            ref = PdfJobRef(payload["source_key"], payload["job_id"])
+            with services() as (_, access, store, _, _, _):
+                row = worker_journal(store, access).finish(ref, payload["generation"], payload["outcome"])
+                return {"state": row["phase"], "reason": row["reason"], "trace_id": row["trace_id"]}
+        except Exception:
+            raise RuntimeError("terminal outcome write not confirmed") from None
+
+    @app.timer_trigger(arg_name="tick", schedule="*/30 * * * * *", use_monitor=True)
+    @app.durable_client_input(client_name="client")
+    async def t24_replay_outbox(tick, client):
+        try:
+            with services() as (blobs, access, store, _, settings, entries):
+                def allowed(ref):
+                    return eligible(ref, store=store, access=access, blobs=blobs,
+                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                await drain_replays(worker_journal(store, access), client, allowed)
+        except Exception:
+            raise RuntimeError("replay outbox scan not confirmed") from None
+
+    @app.blob_trigger(arg_name="delivery", path="eventgrid-failed/{name}", connection="FoundryDeadLetters")
+    def t24_dead_letter(delivery):
+        try:
+            if not 0 < delivery.length <= 1024 * 1024:
+                raise ValueError("dead letter exceeds bound")
+            raw = delivery.read(1024 * 1024 + 1)
+            with services() as (blobs, access, store, _, settings, entries):
+                def register(body):
+                    return queue_refs(body, blobs=blobs, entries=entries, store=store,
+                                      pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                consume_dead_letter(raw, register=register, journal=worker_journal(store, access), store=store)
+        except Exception:
+            raise RuntimeError("dead letter recording not confirmed") from None
