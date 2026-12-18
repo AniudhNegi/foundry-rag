@@ -101,6 +101,8 @@ class Citation:
     image_width: int = None
     image_height: int = None
     image_provenance: str = None
+    video_track: str = None
+    frame_ms: int = None
 
     def __post_init__(self):
         if not isinstance(self.source, SourceVersion):
@@ -158,12 +160,24 @@ class Citation:
             and integer_at_least(self.end_ms, self.start_ms + 1)
         ):
             raise ValueError("invalid media interval")
+        if self.video_track is not None or self.frame_ms is not None:
+            if self.source.modality is not Modality.VIDEO:
+                raise ValueError("video evidence requires a video source")
+            if self.video_track == "narration":
+                if self.frame_ms is not None:
+                    raise ValueError("narration does not have a keyframe")
+            elif (self.video_track not in ("scene", "ocr")
+                  or not integer_at_least(self.frame_ms, self.start_ms)
+                  or self.frame_ms >= self.end_ms):
+                raise ValueError("visual evidence requires a frame inside its source interval")
 
     @property
     def key(self):
         box = tuple(float(value) + 0.0 for value in self.box) if self.box else None
         fields = (self.source.key, self.page, self.line_start, self.line_end, self.path,
                   self.commit, box, self.start_ms, self.end_ms)
+        if self.video_track is not None:
+            return digest(*fields, self.video_track, self.frame_ms)
         if self.image_provenance is not None:
             return digest(*fields, self.image_width, self.image_height, self.image_provenance)
         return digest(*fields)

@@ -145,7 +145,15 @@ function locationLabel(locator) {
     }
     if (Number.isInteger(locator.start_ms)) {
         const start = (locator.start_ms / 1000).toFixed(3);
-        return Number.isInteger(locator.end_ms) ? start + "–" + (locator.end_ms / 1000).toFixed(3) + " s" : start + " s";
+        const range = Number.isInteger(locator.end_ms)
+            ? start + "–" + (locator.end_ms / 1000).toFixed(3) + " s" : start + " s";
+        if (locator.video_track === "narration") return "Narration · " + range;
+        if ((locator.video_track === "ocr" || locator.video_track === "scene")
+                && Number.isInteger(locator.frame_ms)) {
+            const kind = locator.video_track === "ocr" ? "On-screen text" : "Scene";
+            return kind + " · frame " + (locator.frame_ms / 1000).toFixed(3) + " s (" + range + ")";
+        }
+        return range;
     }
     return "Evidence";
 }

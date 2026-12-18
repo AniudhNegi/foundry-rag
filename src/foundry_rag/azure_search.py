@@ -19,7 +19,7 @@ _FIELDS = (
     "extractor_version", "chunker_version", "content_hash",
 )
 _LOCATORS = {"page", "line_start", "line_end", "path", "commit", "box", "start_ms", "end_ms",
-             "image_width", "image_height", "image_provenance"}
+             "image_width", "image_height", "image_provenance", "video_track", "frame_ms"}
 _ENDPOINT = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?\.search\.windows\.net/?")
 _INDEX = re.compile(r"[a-z0-9][a-z0-9-]{1,126}[a-z0-9]")
 
