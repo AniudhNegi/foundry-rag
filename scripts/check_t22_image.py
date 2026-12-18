@@ -36,6 +36,8 @@ def main(bundle):
         "FOUNDRY_ANSWER_DEPLOYMENT": "synthetic-answer",
         "FOUNDRY_BLOB_ENDPOINT": "https://synthetic.blob.core.windows.net",
     }
+    if os.environ.get("PYTHONPATH") == "/opt/deps":
+        env["PYTHONPATH"] = "/opt/deps"
     root = f"http://127.0.0.1:{port}"
     child = subprocess.Popen([*command, "api"], env=env)
     try:

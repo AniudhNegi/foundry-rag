@@ -75,7 +75,21 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
 
 
 if __name__ == "__main__":
-    app = from_settings(os.environ, developer_ui=os.environ.get("FOUNDRY_LOCAL_BROWSER") == "1")
+    origin = os.environ.get("FOUNDRY_RERANK_ORIGIN")
+    credential = os.environ.get("FOUNDRY_RERANK_TOKEN")
+    ranker = None
+    if origin is not None or credential is not None:
+        from .release_reranker import https_ranker
+        if not origin:
+            raise ValueError("reranker origin required")
+        ranker = https_ranker(origin, credential)
+    app = from_settings(os.environ, reranker=ranker,
+                        developer_ui=os.environ.get("FOUNDRY_LOCAL_BROWSER") == "1")
+    host = os.environ.get("FOUNDRY_API_LISTEN", "127.0.0.1")
+    if host not in {"127.0.0.1", "0.0.0.0"}:
+        raise ValueError("unsupported API bind address")
+    if host != "127.0.0.1" and os.environ.get("FOUNDRY_LOCAL_BROWSER") == "1":
+        raise ValueError("developer browser requires loopback binding")
     port = int(os.environ.get("FOUNDRY_API_PORT", "8000"))
-    with make_server("127.0.0.1", port, app) as server:
+    with make_server(host, port, app) as server:
         server.serve_forever()

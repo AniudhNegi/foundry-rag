@@ -1,5 +1,7 @@
 # Progress and release checklist
 
+**Current handoff (T39 runnable images, 2026-12-19).** Built the API, worker and MiniLM reranker on a patched, pinned base. All three container smoke checks and 283 local tests passed; Grype reported no findings for the three candidates. See [runnable image evidence](T39_RUNNABLE_IMAGES.md). These images are not published. After exact CI, verify protected GitHub federation and private ACR digests; T40 remains gated.
+
 Use this checklist to take the Azure RAG service from its local benchmark to production. Check a task when its behavior has been demonstrated in the named environment. For a release, record the commit, container image digests, index and model versions, evaluation run, rollout owner, and rollback target.
 **Current handoff (T32 local audio acceptance, 2026-12-18).** Tested source-relative Speech offsets, versioned durable checkpoints and exact authorized WAV citation playback. The generated fixture answered Copper Lantern and retried without duplicate chunks; the actual local H017 clip matched original samples at 0–4.481 seconds. 242 local tests, no live Speech call or Azure deployment. See [T32 evidence](T32_AUDIO_INGESTION.md). Next development task after exact CI: T33 video.
 

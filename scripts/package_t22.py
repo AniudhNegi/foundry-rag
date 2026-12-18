@@ -17,9 +17,10 @@ mode = sys.argv.pop(1) if len(sys.argv) > 1 else None
 modules = {
     "api": "foundry_rag.protected_api",
     "worker": "foundry_rag.ingestion_worker",
+    "reranker": "foundry_rag.release_reranker",
 }
 if mode not in modules:
-    sys.exit("usage: python foundry-t22.pyz {api|worker [inventory|consume]}")
+    sys.exit("usage: python foundry-t22.pyz {api|worker [inventory|consume]|reranker}")
 runpy.run_module(modules[mode], run_name="__main__")
 """
 

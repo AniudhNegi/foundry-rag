@@ -1,0 +1,45 @@
+name: Foundry release image checks
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/t39-runtime-check.yml
+      - infra/release/Dockerfile
+      - scripts/build_t39_runtime.sh
+      - scripts/scan_t39_runtime.sh
+      - scripts/check_t39_reranker_image.py
+      - scripts/package_t22.py
+      - scripts/check_t22_image.py
+      - src/foundry_rag/**
+      - requirements-*.txt
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  local-only-images:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and run three non-published linux/amd64 images
+        run: bash scripts/build_t39_runtime.sh "${GITHUB_SHA}"
+      - name: Verify checksum and unpack Grype
+        run: |
+          scanner="${RUNNER_TEMP}/foundry-grype"
+          mkdir "$scanner"
+          curl --fail --silent --show-error --location --retry 2 --max-time 120 \
+            https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz \
+            --output "$scanner/grype.tar.gz"
+          echo "eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe  $scanner/grype.tar.gz" | sha256sum --check
+          tar -xzf "$scanner/grype.tar.gz" -C "$scanner" grype
+      - name: Scan the same local images without publishing
+        run: bash scripts/scan_t39_runtime.sh "${RUNNER_TEMP}/foundry-grype/grype"
