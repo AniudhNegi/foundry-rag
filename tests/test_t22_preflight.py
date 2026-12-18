@@ -68,6 +68,30 @@ class LoopbackTests(unittest.TestCase):
             self.assertTrue(response.call_args.args[0].startswith(expected))
         connect.assert_not_called()
 
+    def test_connection_startup_failure_is_redacted_and_returns_one_response(self):
+        response = Mock()
+        server = app(TENANT, CLIENT, API, connect=Mock(side_effect=OSError("private provider details")))
+        body = server({**TEST_ENV, "PATH_INFO": SOURCE + "/status"}, response)
+        self.assertEqual(body, [b'{"error":"private API unavailable"}'])
+        response.assert_called_once()
+        self.assertEqual(response.call_args.args[0], "502 Bad Gateway")
+
+    def test_close_failure_preserves_success_and_redacted_request_failure(self):
+        for request_error in (None, OSError("private provider details")):
+            with self.subTest(request_error=type(request_error).__name__):
+                conn, response = Mock(), Mock()
+                conn.request.side_effect = request_error
+                conn.getresponse.return_value.status = 200
+                conn.getresponse.return_value.read.return_value = b'{"status":"ready"}'
+                conn.close.side_effect = RuntimeError("private close details")
+                server = app(TENANT, CLIENT, API, connect=lambda: conn)
+                body = server({**TEST_ENV, "PATH_INFO": SOURCE + "/status"}, response)
+                response.assert_called_once()
+                self.assertEqual(response.call_args.args[0], "502 Bad Gateway" if request_error else "200 OK")
+                self.assertEqual(body, [b'{"error":"private API unavailable"}' if request_error
+                                        else b'{"status":"ready"}'])
+                conn.close.assert_called_once()
+
     def test_relay_requires_private_vnet_ip_and_exact_azure_hostname(self):
         host = "fdrt22-mock22-api.test.uksouth.azurecontainerapps.io"
         PrivateConnection(host, "10.53.0.12").close()

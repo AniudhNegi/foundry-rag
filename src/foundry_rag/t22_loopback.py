@@ -115,8 +115,9 @@ def app(tenant, client, audience, connect=None):
             if len(payload) != size:
                 return reply(start_response, "400 Bad Request", b'{"error":"incomplete test body"}')
             headers["Content-Type"] = kind
-        conn = connect()
+        conn = None
         try:
+            conn = connect()
             conn.request(method, path, body=payload, headers=headers)
             result = conn.getresponse()
             body = result.read(_MAX_RESPONSE + 1)
@@ -128,7 +129,13 @@ def app(tenant, client, audience, connect=None):
         except (OSError, ValueError, http.client.HTTPException):
             return reply(start_response, "502 Bad Gateway", b'{"error":"private API unavailable"}')
         finally:
-            conn.close()
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    # Closing the transport must not replace a response or leak
+                    # provider details after its headers have already been sent.
+                    pass
 
     return serve
 
