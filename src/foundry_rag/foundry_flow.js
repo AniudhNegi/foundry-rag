@@ -172,6 +172,15 @@ el("failures")?.addEventListener("click", () => run(async () => {
 }));
 
 
+let disconnectPath = null;
+function clearDisconnect() {
+    disconnectPath = null;
+    if (el("github-disconnect")) el("github-disconnect").disabled = true;
+}
+for (const id of ["read", "write", "collection", "github-job"]) {
+    el(id)?.addEventListener("input", clearDisconnect);
+}
+
 const gitNumber = (id) => {
     const value = Number(part(id, /^[1-9][0-9]{0,15}$/));
     if (!Number.isSafeInteger(value)) throw new Error("Enter a valid GitHub ID.");
@@ -179,6 +188,7 @@ const gitNumber = (id) => {
 };
 
 el("github-connect")?.addEventListener("click", () => run(async () => {
+    clearDisconnect();
     el("github-state").textContent = "";
     const result = await request(collection() + "/sources/github", "write", {
         installation: gitNumber("github-installation"),
@@ -194,6 +204,7 @@ el("github-connect")?.addEventListener("click", () => run(async () => {
 }));
 
 el("github-check")?.addEventListener("click", () => run(async () => {
+    clearDisconnect();
     el("github-state").textContent = "";
     const base = collection() + "/sources/github/" + part("github-job", /^[a-f0-9]{64}$/);
     const result = await request(base, "read");
@@ -201,6 +212,21 @@ el("github-check")?.addEventListener("click", () => run(async () => {
             (result.searchable_sha !== null && !/^[a-f0-9]{40}$/.test(result.searchable_sha))) {
         throw new Error("Snapshot status is unavailable.");
     }
+    if (result.can_disconnect === true) {
+        disconnectPath = base;
+        el("github-disconnect").disabled = false;
+    }
     el("github-state").textContent = "Head: " + result.head_sha + " | Pinned: " + result.pinned_sha +
         " | Searchable: " + (result.searchable_sha || "not indexed") + " | State: " + result.phase;
+}));
+
+
+el("github-disconnect")?.addEventListener("click", () => run(async () => {
+    const base = collection() + "/sources/github/" + part("github-job", /^[a-f0-9]{64}$/);
+    if (disconnectPath !== base) throw new Error("Check the selected snapshot before disconnecting.");
+    if (!window.confirm("Disconnect this repository and block access to its indexed code?")) return;
+    clearDisconnect();
+    const result = await request(base + "/disconnect", "write", {});
+    if (result.disconnected !== true) throw new Error("Disconnect was not confirmed.");
+    el("github-state").textContent = "Repository disconnected. Indexed code access is blocked.";
 }));

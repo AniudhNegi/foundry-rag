@@ -189,10 +189,10 @@ def connect_source_binding(access, pin):
     from .blob_ingress import CosmosIngressStore
     if not isinstance(pin, SnapshotPin):
         raise ValueError('invalid Git source binding')
+    from .repository_entitlements import pin_scope
     key = digest('source', pin.tenant, pin.source_id)
-    expected = dict(id=key, sourceKey=key, tenant=pin.tenant, collection=pin.collection,
-                    source=pin.source_id, policy=pin.policy, kind='github_source',
-                    status='queued', repository=pin.repository, installation=pin.installation)
+    expected = dict(**pin_scope(pin), id=key, sourceKey=key, source=pin.source_id,
+                    kind='github_source', status='queued')
     existing = access._read(key)
     row = existing if existing is not None else CosmosIngressStore(access).create('sources', expected)
     if (not isinstance(row, dict) or row.get('status') not in ('queued', 'ready')

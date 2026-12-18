@@ -44,7 +44,9 @@ if os.environ.get('FOUNDRY_T27_SNAPSHOTS') == '1':
         try:
             with snapshot_services() as (workflow, identity):
                 outbox = GitHubOutbox(CosmosIngressStore(workflow.access))
-                pin = workflow.accept_push(msg.get_body(), outbox)
+                from foundry_rag.repository_entitlements import RepositoryEntitlements
+                lifecycle = RepositoryEntitlements(workflow.access).lifecycle
+                pin = workflow.accept_push(msg.get_body(), outbox, handle_control=lifecycle)
                 if pin is not None:
                     if os.environ.get('FOUNDRY_T29_GIT_SYNC') == '1':
                         from foundry_rag.git_incremental_runtime import GitSyncRuntime

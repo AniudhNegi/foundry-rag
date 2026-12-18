@@ -45,9 +45,15 @@ class GitHubWebhookTests(TestCase):
                         'collection': 'admin', 'policy': 'everyone',
                         'clone_url': 'https://attacker.invalid/never-fetch'}
 
+    def committed_jobs(self):
+        # The fixture shares one SQLite connection across delivery threads. Use the
+        # wire adapter's lock for out-of-band inspection as well as for writes.
+        with self.wire.lock:
+            rows = [json.loads(r[0]) for r in self.wire.db.execute('SELECT body FROM docs')]
+        return [r for r in rows if r.get('kind') == 't26_github']
+
     def pending(self):
-        rows = [json.loads(r[0]) for r in self.wire.db.execute('SELECT body FROM docs')]
-        return iter([r for r in rows if r.get('kind') == 't26_github' and r['phase'] == 'pending'])
+        return iter([r for r in self.committed_jobs() if r['phase'] == 'pending'])
 
     def call(self, *, raw=None, payload=None, signature=None, delivery=None, event='push', extra=None, app=None):
         raw = raw if raw is not None else json.dumps(payload or self.payload).encode()
@@ -62,8 +68,7 @@ class GitHubWebhookTests(TestCase):
                 # The acknowledgment callback itself must observe the committed job.
                 if event == 'push' and (payload or self.payload).get('ref') == 'refs/heads/main':
                     if (payload or self.payload).get('repository', {}).get('id') == 300:
-                        self.assertTrue(list(self.pending()) or any(
-                            json.loads(r[0]).get('kind') == 't26_github' for r in self.wire.db.execute('SELECT body FROM docs')))
+                        self.assertTrue(self.committed_jobs())
             statuses.append((int(status[:3]), dict(headers)))
         body = b''.join((app or self.app)(env, acknowledged))
         return statuses[0][0], json.loads(body), statuses[0][1]

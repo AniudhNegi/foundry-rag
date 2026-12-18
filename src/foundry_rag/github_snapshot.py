@@ -126,6 +126,9 @@ class SnapshotSource:
             raise GitHubDenied('repository does not match approved installation') from None
         return f'{owner}/{source}', token
 
+    def selection(self, installation, repository, tenant, collection, policy, branch):
+        return self._selected(installation, repository, tenant, collection, policy, branch)
+
     def resolve(self, installation, repository, tenant, collection, policy, branch):
         selected = self._selected(installation, repository, tenant, collection, policy, branch)
         slug, token = self._repo(installation, repository, selected['account'])
@@ -236,13 +239,18 @@ class SnapshotWorkflow:
         require_text(policy, 'snapshot policy')
         if not self.access.can_upload(principal, collection, policy):
             raise GitHubDenied('snapshot connection is not authorized')
+        selected = self.source.selection(installation, repository, principal.tenant_id, collection, policy, branch)
+        if not self.access.can_read_github(principal, selected):
+            raise GitHubDenied('repository entitlement required for snapshot')
         pin = self.source.resolve(installation, repository, principal.tenant_id, collection, policy, branch)
-        if not self.access.can_upload(principal, collection, policy):
+        from .repository_entitlements import pin_scope
+        if (not self.access.can_upload(principal, collection, policy)
+                or not self.access.can_read_github(principal, pin_scope(pin))):
             raise GitHubDenied('snapshot connection is no longer authorized')
         self.catalog.reserve(pin)
         return pin
 
-    def accept_push(self, raw_message, outbox):
+    def accept_push(self, raw_message, outbox, *, handle_control=None):
         """Translate an opaque T26 broker message using its authoritative catalog job."""
         import json
         from .github_webhook import GitHubOutbox, _object
@@ -260,7 +268,13 @@ class SnapshotWorkflow:
         row = GitHubOutbox.validate(outbox.read(envelope['job_id']))
         if row['id'] != envelope['job_id']:
             raise GitHubDenied('snapshot broker job does not match')
-        if row['phase'] == 'canceled' or row['event'] != 'push' or row['action'] != 'sync':
+        if row['phase'] == 'canceled':
+            return None
+        if row['event'] != 'push':
+            if handle_control is not None:
+                handle_control(outbox, row['id'])
+            return None
+        if row['action'] != 'sync':
             return None
         pin = SnapshotPin(row['app_id'], row['installation'], row['repository'], row['account'],
                           row['tenant'], row['collection'], row['policy'], row['epoch'],

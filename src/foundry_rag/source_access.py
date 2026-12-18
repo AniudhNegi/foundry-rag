@@ -1,6 +1,6 @@
 """Strong point reads of server-owned collection grants and source inventory."""
 
-from .contracts import JobState, digest
+from .contracts import JobState, Modality, digest
 from .cosmos_publication import CatalogError, CosmosPublicationCatalog, _ENDPOINT, _request, cosmos_headers
 
 
@@ -44,6 +44,13 @@ class CosmosSourceAccess:
         binding = self._binding(tenant, collection, source)
         if binding and binding["policy"] in grant["policies"] and not (
                 binding.get("reconciled") and binding.get("current_version") is None):
+            if binding.get("kind") == "github_source":
+                from .repository_entitlements import RepositoryEntitlements, source_for
+                try:
+                    if source_for(binding) != source or not RepositoryEntitlements(self).reader(principal, binding):
+                        return None
+                except (TypeError, KeyError, ValueError):
+                    return None
             return binding
         return None
 
@@ -60,6 +67,10 @@ class CosmosSourceAccess:
                     and grant.get("subject") == principal.object_id and isinstance(grant.get("policies"), list)
                     and all(isinstance(value, str) and value.strip() for value in grant["policies"])
                     and policy in grant["policies"])
+
+    def can_read_github(self, principal, selected):
+        from .repository_entitlements import RepositoryEntitlements
+        return RepositoryEntitlements(self).reader(principal, selected)
 
     def can_replay(self, principal, collection, policy):
         grant = self._read(digest("operator", principal.tenant_id, collection, principal.object_id))
@@ -88,7 +99,8 @@ class CosmosSourceAccess:
         if version.tenant_id != principal.tenant_id:
             return False
         row = self._authorized(principal, collection, version.source_id)
-        return row is not None and row["policy"] == version.access_policy_id
+        return bool(row and row['policy'] == version.access_policy_id and
+                    (version.modality is not Modality.CODE or row.get('kind') == 'github_source'))
 
     def source_binding(self, tenant, collection, source):
         """Trusted background worker entry; not a caller authorization check."""

@@ -39,6 +39,7 @@ _GITHUB = b"""<fieldset><legend>GitHub snapshot</legend>
 <button type="button" id="github-connect">Connect repository</button>
 <label>Snapshot job ID <input id="github-job" maxlength="64"></label>
 <button type="button" id="github-check">Check snapshot</button>
+<button type="button" id="github-disconnect" disabled>Disconnect repository</button>
 <p id="github-state" role="status"></p>
 </fieldset>
 """

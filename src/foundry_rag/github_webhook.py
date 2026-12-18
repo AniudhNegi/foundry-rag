@@ -45,7 +45,9 @@ class InstallationMap:
         positive_id(row['account'])
         for field in ('tenant', 'collection', 'policy'):
             require_text(row[field], 'installation scope')
+        from .repository_entitlements import enforce_controls
         if repository is None:
+            enforce_controls(self.access, row)
             return row
         repository = positive_id(repository)
         selection = self.access._read(digest('github_repository', self.app_id, installation, repository))
@@ -55,6 +57,7 @@ class InstallationMap:
                     ('tenant', 'collection', 'policy', 'account', 'epoch'))):
             raise GitHubDenied('repository not selected')
         branch_name(selection['branch'])
+        enforce_controls(self.access, selection, repository=True)
         return selection
 
     def current(self, job):
