@@ -208,6 +208,24 @@ class SnapshotBlobStore:
         return SnapshotArtifact('snapshots', name, version, etag, sha256(data).hexdigest(), len(data))
 
 
+    def read_pinned(self, pin, artifact):
+        """Verify exact private Blob version, conditional ETag, size and content digest."""
+        from hashlib import sha256
+        from urllib.parse import quote
+        from .azure_blob import BlobError, _headers
+        CosmosSnapshotCatalog._validate_artifact(pin, artifact)
+        url = (f'{self.endpoint}/{artifact.container}/{artifact.name}'
+               f'?versionid={quote(artifact.version, safe="")}')
+        status, headers, data = self.get(url, {**_headers(self.get_token), 'If-Match': artifact.etag}, artifact.size)
+        observed = {key.lower(): value for key, value in (headers or {}).items()}
+        if (status != 200 or observed.get('etag') != artifact.etag
+                or observed.get('x-ms-version-id') != artifact.version
+                or not isinstance(data, bytes) or len(data) != artifact.size
+                or sha256(data).hexdigest() != artifact.sha256):
+            raise BlobError('Snapshot read did not match its pinned version')
+        return data
+
+
 class SnapshotWorkflow:
     """Application-facing control and worker boundary; the catalog owns statuses."""
 

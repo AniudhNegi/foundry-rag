@@ -96,7 +96,15 @@ el("check").addEventListener("click", () => run(async () => {
 
 function locationLabel(locator) {
     if (Number.isInteger(locator.page)) return "Page " + locator.page;
-    if (Number.isInteger(locator.line_start)) return "Line " + locator.line_start;
+    if (Number.isInteger(locator.line_start)) {
+        if (typeof locator.path === "string" && /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/.test(locator.commit)
+                && Number.isInteger(locator.line_end)) {
+            const range = locator.line_end === locator.line_start ? String(locator.line_start)
+                : locator.line_start + "-" + locator.line_end;
+            return locator.path + ":" + range + " @ " + locator.commit;
+        }
+        return "Line " + locator.line_start;
+    }
     if (Number.isInteger(locator.start_ms)) return locator.start_ms / 1000 + " s";
     return "Evidence";
 }
