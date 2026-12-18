@@ -1,5 +1,12 @@
 # T22 synthetic private data and messaging preflight
 
+**Latest evidence (2026-12-18):** the bounded synthetic Azure browser flow passed
+upload, Ready, cited answer, page-63 preview, reader revocation and abstention.
+See [the live acceptance record](../../context/T22_LIVE_ACCEPTANCE.md). Early teardown
+has been requested; absence verification is pending. The sections below describe
+the implementation and its earlier readiness checkpoints. They are not production
+deployment approval or private workbook sign-off.
+
 This default-off template is not a complete deployment. Its three conditional
 modules create only disposable test resources in UK South. The messaging
 module references the test storage, VNet, and worker identity from the data
