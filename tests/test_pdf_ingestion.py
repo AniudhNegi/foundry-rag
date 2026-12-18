@@ -40,11 +40,11 @@ class PdfIngestionTests(TestCase):
         self.publishes.append(chunks)
         self.active = replace(source, state=SourceState.ACTIVE)
 
-    def run_job(self, **changes):
+    def run_job(self, *, checkpoints_for=None, publish=None, **changes):
         return publish_uploaded_pdf({**self.job, **changes}, self.entry,
                                     blobs=SimpleNamespace(account_name="fixture", get_blob_client=self.client),
                                     catalog_for=lambda _: SimpleNamespace(active_source=lambda: self.active),
-                                    publish=self.publish)
+                                    publish=publish or self.publish, checkpoints_for=checkpoints_for)
 
     def test_extracts_and_publishes_exact_blob_version_once(self):
         self.assertEqual(self.run_job(), "published")
@@ -61,3 +61,30 @@ class PdfIngestionTests(TestCase):
         with self.assertRaises(ValueError):
             self.run_job()
         self.assertFalse(self.publishes)
+
+    def test_retries_publication_using_previously_verified_pages(self):
+        from foundry_rag.azure_pdf_checkpoints import AzurePdfCheckpointStore, job_scope
+        from test_azure_pdf_checkpoints import MemoryBlobService
+
+        derived = MemoryBlobService()
+
+        def checkpoint(source, job):
+            return AzurePdfCheckpointStore(derived, job_scope(source, job))
+
+        def fail(*args):
+            raise RuntimeError("publication interrupted")
+
+        with self.assertRaises(ValueError):
+            self.run_job(checkpoints_for=checkpoint, policy="wrong")
+        self.assertFalse(derived.calls)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            self.run_job(checkpoints_for=checkpoint, publish=fail)
+        self.assertIsNone(self.active)
+        self.assertEqual(len(derived.history), 1)
+
+        from unittest.mock import patch
+        with patch("pypdf._page.PageObject.extract_text", side_effect=AssertionError(
+                   "replay must not extract saved pages")):
+            self.assertEqual(self.run_job(checkpoints_for=checkpoint), "published")
+        self.assertTrue(any(chunk.citation.page == 2 and "1.29" in chunk.text
+                            for chunk in self.publishes[0]))

@@ -23,7 +23,7 @@ from .pdf_probe import layout_pages
 _MAX_CHUNKS = 3000
 
 
-def extract_pdf(raw, source):
+def extract_pdf(raw, source, *, checkpoint_store=None):
     if not isinstance(raw, bytes) or not raw.startswith(b"%PDF-") or len(raw) > MAX_PDF_BYTES:
         raise ValueError("invalid bounded PDF")
     try:
@@ -39,8 +39,12 @@ def extract_pdf(raw, source):
                     raise ValueError("PDF text exceeds the supported limit")
                 yield page, text
 
+        page_stream = pages()
+        if checkpoint_store is not None:
+            from .azure_pdf_checkpoints import checkpointed_pages
+            page_stream = checkpointed_pages(reader, checkpoint_store)
         chunks = []
-        for chunk in pdf_chunks(source, bounded_blocks(pages()), limit=4000,
+        for chunk in pdf_chunks(source, bounded_blocks(page_stream), limit=4000,
                                 extractor_version=f"pypdf-{__version__}", chunker_version="private-pdf-v1"):
             if len(chunks) >= _MAX_CHUNKS:
                 raise ValueError("PDF exceeds the supported chunk count")
@@ -52,7 +56,7 @@ def extract_pdf(raw, source):
     return tuple(chunks)
 
 
-def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish):
+def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish, checkpoints_for=None):
     """Handle only create-only browser uploads; never fetch a URL carried by an event."""
     name = job["name"]
     if not re.fullmatch(re.escape(entry.prefix) + r"[a-f0-9]{32}\.pdf", name):
@@ -85,7 +89,8 @@ def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish):
                               length=properties.size, offset=0, max_concurrency=1).readall()
     if len(data) != properties.size:
         raise ValueError("PDF read was incomplete")
-    publish(source, extract_pdf(data, source), catalog)
+    checkpoints = checkpoints_for(source, job) if checkpoints_for is not None else None
+    publish(source, extract_pdf(data, source, checkpoint_store=checkpoints), catalog)
     committed = catalog.active_source()
     if committed is None or (committed.key, committed.access_policy_id, committed.modality) != (
             source.key, source.access_policy_id, source.modality):
@@ -116,7 +121,15 @@ def private_pdf_processor(settings, blobs, access):
         ingest_document(source, chunks, catalog=catalog, blob_writer=derived, search_writer=writer,
                         embed=models.embed, expected_revision=catalog.revision())
 
+    checkpoints_for = None
+    if settings.get("FOUNDRY_CHECKPOINT_PRIVATE_PDF") == "1":
+        from .azure_pdf_checkpoints import AzurePdfCheckpointStore, job_scope
+
+        def checkpoints_for(source, job):
+            return AzurePdfCheckpointStore(blobs, job_scope(source, job))
+
     def processor(entry, job):
-        return publish_uploaded_pdf(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish)
+        return publish_uploaded_pdf(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish,
+                                    checkpoints_for=checkpoints_for)
 
     return processor

@@ -19,8 +19,11 @@ The retry envelope can be exercised without waiting by running
 `PYTHONPATH=src python -m unittest discover -s tests -p 'test_pdf_checkpoints.py'`.
 
 The local artifact adapter is not a multi-host store or a production ingestion
-path. T23 is not signed off: versioned, authorized Blob-backed artifacts,
-real provider retry hints, and publication and queue integration are still needed.
+path. An independently opt-in worker path can write versioned artifacts in the existing
+private derived container. It validates job enrollment and source version before
+checkpoint access and leaves the default worker unchanged. The Durable app itself
+still uses the local adapter: production Durable queue dispatch, provider retry hints
+and publication coordination are not enabled or signed off.
 
 With Core Tools and Azurite on loopback, a 17-page synthetic probe and a
 133-page local workbook extraction both completed. A deliberately exited Python
