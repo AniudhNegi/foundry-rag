@@ -1,7 +1,7 @@
 # T22 synthetic Azure browser acceptance
 
 On 2026-12-18, the scoped synthetic browser checks finished before 04:14:45 UTC,
-ahead of the fixed 04:17:46 UTC cleanup boundary. Teardown verification is pending.
+ahead of the fixed 04:17:46 UTC cleanup boundary. Teardown verification passed.
 
 ## Demonstrated behavior
 
@@ -26,8 +26,12 @@ container image digest was reused; no second image was published.
 All 54 managed resource IDs matched the independently pinned inventory. Early
 deletion of that exact stack was requested after the browser checks. The
 [independent watchdog](https://github.com/AniudhNegi/foundry-rag/actions/runs/50217716024)
-remains responsible for its fixed cleanup boundary and per-resource absence checks.
-The absolute hard deadline is 05:02:46 UTC. Do not extend either boundary.
+succeeded after deletion. The stack and managed group were absent by 04:58:27 UTC,
+before the 05:02:46 UTC hard deadline. A fresh direct check returned 404 for all
+108 unique IDs spanning both run inventories, stacks and managed groups. The
+temporary Entra applications, cleanup identity, its dedicated role and assignment,
+and GitHub identity variables were removed. Dependency conflicts required reviewed
+retries; Azure removed the protected load balancer after direct deletion was denied.
 
 ## Limits
 
@@ -38,5 +42,6 @@ a hosted cross-encoder, persistent monitoring export or production performance.
 No private workbook, local dataset or credential files were uploaded. Console spans
 are request-level evidence, not a distributed Application Insights trace.
 
-Chrome local-file access was temporarily enabled by the owner. Its settings page
-cannot be automated; the owner must restore that setting off after this test.
+The owner subsequently chose to retain Chrome local-file access. No restoration
+step is pending. The temporary GitHub container package is outside Azure and
+remains unverified for removal because the CLI token lacks package permissions.
