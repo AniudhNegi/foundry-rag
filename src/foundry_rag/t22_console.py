@@ -5,6 +5,7 @@ from io import BytesIO
 import json
 import re
 import shlex
+import time
 from types import SimpleNamespace
 
 _REMOTE = """
@@ -105,8 +106,11 @@ class ConsoleConnection:
                                   "body": base64.b64encode(body or b"").decode()}).encode() + b"\n"
             if len(message) > 17000000:
                 raise ValueError("request exceeds limit")
-            for start in range(0, len(message), 16384):
-                self.socket.send(b"\x00\x00" + message[start:start + 16384])
+            # The hosted terminal can drop large or rapidly queued input frames.
+            # Keep each write small and allow its input consumer to drain.
+            for start in range(0, len(message), 1024):
+                self.socket.send(b"\x00\x00" + message[start:start + 1024])
+                time.sleep(0.005)
         except Exception:
             self.close()
             raise OSError("private console relay unavailable") from None
