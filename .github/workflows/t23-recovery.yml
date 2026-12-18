@@ -57,12 +57,33 @@ jobs:
           done
           sql_image=$(docker image inspect --format '{{.Id}}' "$sql_tag")
           sb_image=$(docker image inspect --format '{{.Id}}' "$sb_tag")
-          docker network create --internal foundry-t23-test
+          diagnostics() {
+            for container in foundry-t23-sql foundry-t23-sb; do
+              docker inspect --format '{{.Name}} state={{.State.Status}} exit={{.State.ExitCode}}' "$container" 2>/dev/null || true
+              docker logs --tail 35 "$container" 2>&1 | grep -viE 'password|secret|SharedAccessKey|connection string' || true
+            done
+          }
+          # Use the documented bridge mode so the host's loopback mapping works.
+          # SQL has no published port; only the broker is accessible, on loopback.
+          docker network create foundry-t23-test
           docker run -d --name foundry-t23-sql --network foundry-t23-test --network-alias mssql \
-            -e ACCEPT_EULA -e MSSQL_SA_PASSWORD \
+            -e ACCEPT_EULA -e MSSQL_SA_PASSWORD -e MSSQL_PID=Developer \
             "$sql_image"
+          for attempt in {1..45}; do
+            if docker exec foundry-t23-sql sh -ec '
+              tool=/opt/mssql-tools18/bin/sqlcmd
+              test -x "$tool" || tool=/opt/mssql-tools/bin/sqlcmd
+              export SQLCMDPASSWORD="$MSSQL_SA_PASSWORD"
+              "$tool" -S 127.0.0.1 -U sa -C -l 2 -b -Q "SELECT 1" >/dev/null
+            ' >/dev/null 2>&1; then
+              sql_ready=1
+              break
+            fi
+            sleep 2
+          done
+          test "${sql_ready:-0}" = 1 || { diagnostics; echo 'SQL process did not accept queries'; exit 1; }
           docker run -d --name foundry-t23-sb --network foundry-t23-test \
-            -e ACCEPT_EULA -e MSSQL_SA_PASSWORD -e SQL_SERVER=mssql -e SQL_WAIT_INTERVAL=30 \
+            -e ACCEPT_EULA -e MSSQL_SA_PASSWORD -e SQL_SERVER=mssql -e SQL_WAIT_INTERVAL=15 -e EMULATOR_HTTP_PORT=5300 \
             -p 127.0.0.1:5672:5672 -p 127.0.0.1:5300:5300 \
             -v "$PWD/infra/t23-worker/emulator-config.json:/ServiceBus_Emulator/ConfigFiles/Config.json:ro" \
             "$sb_image"
@@ -73,6 +94,6 @@ jobs:
             fi
             sleep 2
           done
-          test "${ready:-0}" = 1 || { echo 'Service Bus health endpoint not ready'; exit 1; }
+          test "${ready:-0}" = 1 || { diagnostics; echo 'Service Bus health endpoint not ready'; exit 1; }
           export T23_EMULATOR_CONNECTION='Endpoint=sb://127.0.0.1;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=SAS_KEY_VALUE;UseDevelopmentEmulator=true;'
-          timeout 220 python scripts/t23_recovery_acceptance.py --broker
+          timeout 220 python scripts/t23_recovery_acceptance.py --broker || { diagnostics; exit 1; }
