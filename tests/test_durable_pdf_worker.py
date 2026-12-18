@@ -19,6 +19,37 @@ from test_pdf_checkpoints import Clockwork
 
 
 class DurableWorkerTests(TestCase):
+    def test_malformed_pdf_is_redacted_terminal_and_does_not_schedule_retry(self):
+        from foundry_rag.contracts import Modality, SourceVersion
+        from foundry_rag.pdf_ingestion import extract_pdf
+
+        ref = PdfJobRef("a" * 64, "b" * 64)
+        source = SourceVersion("tenant", "source", "version", "read", Modality.PDF)
+        job = {"tenant": "tenant", "collection": "c", "policy": "read", "pipeline": "v1"}
+
+        def malformed(*_):
+            with self.assertLogs("pypdf", level="WARNING"):
+                extract_pdf(b"%PDF-1.7\nsynthetic invalid document", source)
+
+        def private_error(*_):
+            raise ValueError("synthetic-private-filename and document contents")
+
+        for processor in (malformed, private_error):
+            with self.subTest(processor=processor.__name__):
+                result = run_publication(
+                    ref, store=SimpleNamespace(lookup_job=lambda *_: job),
+                    entries=(Enrollment("tenant", "c", "fixture/", "read"),),
+                    pipeline="v1", source_binding=lambda *_: True, processor=processor,
+                )
+                self.assertEqual(result, {"state": "failed", "reason": "invalid_document"})
+                clock = Clockwork(ref.job_id)
+                clock.get_input = ref.payload
+                orchestration = orchestrate_publication(clock)
+                self.assertEqual(next(orchestration), ("t23_publish_pdf", ref.payload()))
+                with self.assertRaises(StopIteration) as stopped:
+                    orchestration.send(result)
+                self.assertEqual(stopped.exception.value, result)
+
     def test_queue_resolves_exact_blob_and_deduplicates_registered_job(self):
         name = "fixture/" + "b" * 32 + ".pdf"
         entry = Enrollment("tenant", "guide", "fixture/", "readers")

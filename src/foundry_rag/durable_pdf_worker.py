@@ -94,6 +94,10 @@ def run_publication(ref, *, store, entries, pipeline, source_binding, processor)
         return {"state": "failed", "reason": "job_not_enrolled"}
     try:
         outcome = processor(match[0], job)
+    except ValueError:
+        # Malformed or unsupported document data is terminal, not a provider
+        # outage. Never put parser messages, paths or document bytes in history.
+        return {"state": "failed", "reason": "invalid_document"}
     except (TimeoutError, ServiceRequestError, ServiceResponseError):
         return {"state": "transient", "retry_after": 0}
     except HttpResponseError as error:
