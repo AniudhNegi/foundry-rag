@@ -1,0 +1,14 @@
+{
+  "repository": "AniudhNegi/foundry-rag",
+  "repository_id": 1499772511,
+  "account_id": 69972736,
+  "branch": "main",
+  "permissions": { "contents": "read", "metadata": "read" },
+  "installation_selection": "selected",
+  "app_id": null,
+  "installation_id": null,
+  "webhook_url": null,
+  "private_key_secret_reference": null,
+  "webhook_secret_references": [],
+  "status": "owner-selected; live setup pending"
+}

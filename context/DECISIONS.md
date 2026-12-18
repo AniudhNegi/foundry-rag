@@ -33,6 +33,15 @@ These choices specify the intended system. Implementation and deployment status 
 | Persistent reset before Search repair | Damaged active manifests are withdrawn before deletion/reindexing. A failed cleanup resumes with the same epoch instead of publishing over unknown rows. |
 | Retain active/desired version namespaces; delete obsolete versions | Scope cleanup to registered source versions and job checkpoints. Keep idempotency records and honor storage retention; no answer cache is introduced. Serialized controllers remain a deployment requirement. |
 
+## T26 GitHub App integration choices
+
+| Choice | Reason and scope |
+|---|---|
+| Owner-selected `AniudhNegi/foundry-rag`, main, stable numeric repository/account IDs | The owner chose this existing public repository instead of the plan's dedicated fixture repository. The App remains private, selected-repository only and read-only. No installation is yet verified. |
+| Separate signed webhook service | GitHub uses raw-body HMAC-SHA256; the document API remains private. Server-owned enrollment chooses tenant/collection/policy, never webhook fields. |
+| One persistent delivery record doubles as the outbox job | Persist before HTTP acknowledgment; repeated delivery IDs cannot create another job. Stable broker IDs and consumer deduplication handle ambiguous acknowledgments without claiming exactly-once transport. |
+| Version-pinned Key Vault App PEM/webhook secrets, narrowed ephemeral tokens | No PAT or plaintext-secret environment fallback. Verify the read-only App/installation/account and one selected repository before issuing a fetch token. Live Vault/installation acceptance remains pending authorization. |
+
 ## Open decisions
 
 | Question | Inputs and resolution task |
