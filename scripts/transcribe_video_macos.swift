@@ -37,7 +37,38 @@ func decode() async throws -> [Phrase] {
     try await exporter.export(to: clip, as: .m4a)
     let transcriber = SpeechTranscriber(locale: locale, preset: .timeIndexedTranscriptionWithAlternatives)
     let analyzer = SpeechAnalyzer(modules: [transcriber])
-    let reader = try AVAudioFile(forReading: clip)
+    let compressed = try AVAudioFile(forReading: clip)
+    guard let format = await SpeechAnalyzer.bestAvailableAudioFormat(compatibleWith: [transcriber],
+                                                                      considering: compressed.processingFormat),
+          let converter = AVAudioConverter(from: compressed.processingFormat, to: format),
+          (1...1_200_000).contains(compressed.length),
+          let input = AVAudioPCMBuffer(pcmFormat: compressed.processingFormat,
+                                       frameCapacity: AVAudioFrameCount(compressed.length)) else { throw Problem.input }
+    try compressed.read(into: input)
+    let rate = format.sampleRate / input.format.sampleRate
+    let capacity = Int(ceil(Double(input.frameLength) * rate)) + 4096
+    guard (1...1_200_000).contains(capacity),
+          let output = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(capacity))
+          else { throw Problem.input }
+    var supplied = false
+    var conversionError: NSError?
+    let status = converter.convert(to: output, error: &conversionError) { _, inputStatus in
+        if supplied {
+            inputStatus.pointee = .endOfStream
+            return nil
+        }
+        supplied = true
+        inputStatus.pointee = .haveData
+        return input
+    }
+    guard status != .error, conversionError == nil, output.frameLength > 0 else { throw Problem.input }
+    let pcm = directory.appendingPathComponent("speech.caf")
+    do {
+        let file = try AVAudioFile(forWriting: pcm, settings: format.settings,
+                                   commonFormat: format.commonFormat, interleaved: format.isInterleaved)
+        try file.write(from: output)
+    }
+    let reader = try AVAudioFile(forReading: pcm)
     async let phrases: [Phrase] = collect(transcriber, span: end - start)
     if let last = try await analyzer.analyzeSequence(from: reader) {
         try await analyzer.finalizeAndFinish(through: last)

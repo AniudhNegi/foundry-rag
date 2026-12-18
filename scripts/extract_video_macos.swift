@@ -13,8 +13,9 @@ enum ExtractError: Error { case invalidInput, outsideMedia }
 func run() async throws {
     let args = CommandLine.arguments
     guard (3...14).contains(args.count) else { throw ExtractError.invalidInput }
+    let durationOnly = args.count == 3 && args[2] == "--duration"
     let values = args.dropFirst(2).compactMap(Int.init)
-    guard values.count == args.count - 2, values.allSatisfy({ (0..<1_200_000).contains($0) })
+    guard durationOnly || (values.count == args.count - 2 && values.allSatisfy({ (0..<1_200_000).contains($0) }))
         else { throw ExtractError.invalidInput }
     let url = URL(fileURLWithPath: args[1])
     let info = try url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey])
@@ -24,6 +25,10 @@ func run() async throws {
     let asset = AVURLAsset(url: url)
     let duration = CMTimeGetSeconds(try await asset.load(.duration))
     guard duration.isFinite, duration > 0, duration <= 1200 else { throw ExtractError.outsideMedia }
+    if durationOnly {
+        print(Int((duration * 1000).rounded(.down)))
+        return
+    }
     let generator = AVAssetImageGenerator(asset: asset)
     generator.appliesPreferredTrackTransform = true
     generator.maximumSize = CGSize(width: 1600, height: 1600)

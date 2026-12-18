@@ -1,0 +1,207 @@
+"""Run a private offline lexical benchmark (no hosted service or answer-key scoring)."""
+import argparse
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+from math import log
+import os
+import re
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from foundry_rag.answering import answer
+from foundry_rag.chunking import text_chunks
+from foundry_rag.code_snapshot import parse_snapshot
+from foundry_rag.contracts import Chunk, Citation, Modality, SourceState
+from foundry_rag.github_snapshot import SnapshotPin
+from foundry_rag.image_ingestion import ImageRegions, from_vision, image_chunks
+from foundry_rag.pdf_ingestion import extract_pdf
+from foundry_rag.state_eval import Outcome, evaluate, load_benchmark
+from foundry_rag.video_ingestion import video_chunks
+from foundry_rag.video_macos import MacVideoOCR
+
+
+class MemoryCheckpoints:
+    def __init__(self):
+        self.data = {}
+
+    def load(self, key):
+        return self.data.get(key)
+
+    def save(self, key, data):
+        return self.data.setdefault(key, data)
+
+
+def git(*args):
+    env = {"PATH": "/usr/bin:/bin", "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null",
+           "GIT_TERMINAL_PROMPT": "0", "GIT_ALLOW_PROTOCOL": "file", "GIT_NO_REPLACE_OBJECTS": "1"}
+    return subprocess.run(["/usr/bin/git", "-c", "core.hooksPath=/dev/null", *map(str, args)],
+                          env=env, check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=30).stdout
+
+
+class LocalIndex:
+    def __init__(self, work, *, image_helper, frame_helper, speech_helper):
+        self.work = work
+        self.image_helper, self.frame_helper, self.speech_helper = image_helper, frame_helper, speech_helper
+        self.blobs = {}
+        self.repository = None
+
+    def code(self, source, bundle):
+        local, destination = self.work / "fixture.git", self.work / "test-main.git"
+        if self.repository is None:
+            pinned = self.work / "fixture.bundle"
+            pinned.write_bytes(bundle)
+            git("clone", "--bare", "--", pinned, local)
+            git("init", "--bare", destination)
+            self.repository = local
+        git("-C", local, "push", "--", destination, source.version + ":refs/heads/main")
+        actual = git("-C", destination, "rev-parse", "refs/heads/main").decode().strip()
+        if actual != source.version:
+            raise ValueError("local searchable branch did not reach the expected state")
+        archive = git("-C", destination, "archive", "--format=tar.gz", "--prefix=snapshot/", actual)
+        pin = SnapshotPin(1, 1, 1, 1, source.tenant_id, "local-benchmark",
+                          source.access_policy_id, 1, "main", actual)
+        return tuple(replace(chunk, citation=replace(chunk.citation, source=source))
+                     for chunk in parse_snapshot(pin, archive).chunks)
+
+    def image(self, source, raw):
+        image = self.work / "source.png"
+        image.write_bytes(raw)
+        result = subprocess.run([str(self.image_helper), str(image)], check=True, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, timeout=20).stdout
+        ocr = from_vision(json.loads(result))
+        return image_chunks(source, raw, ocr=lambda _: ocr,
+                            describe=lambda _: ImageRegions(ocr.width, ocr.height, ()),
+                            ocr_version="macos-vision-local", visual_version="not-exercised")
+
+    def media(self, source, raw):
+        audio_only = source.modality is Modality.AUDIO
+        with MacVideoOCR(self.frame_helper, raw, speech=self.speech_helper, audio_only=audio_only) as adapter:
+            duration = adapter.duration_ms()
+
+            def speech(data, start, end):
+                for attempt in range(3):
+                    try:
+                        return adapter.transcribe(data, start, end)
+                    except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+                        if attempt == 2:
+                            raise
+
+            if audio_only:
+                result = []
+                for start in range(0, duration, 12000):
+                    for phrase in speech(raw, start, min(duration, start + 12000)):
+                        cite = Citation(source, start_ms=start + phrase.start_ms, end_ms=start + phrase.end_ms)
+                        result.append(Chunk(cite, len(result), phrase.text, "macos-speech", "local-timeline-v1"))
+                return tuple(result)
+            return video_chunks(source, raw, duration_ms=duration, inspect_visual=adapter,
+                                transcribe=speech, checkpoints=MemoryCheckpoints(),
+                                visual_version="macos-frame-ocr", narration_version="macos-speech")
+
+    def prepare(self, state, approved):
+        documents = []
+        for registration in approved:
+            source = registration.source(state)
+            if registration.modality.value == "code" or source.key not in self.blobs:
+                raw = registration.read()
+                if source.modality is Modality.CODE:
+                    chunks = self.code(source, raw)
+                elif source.modality is Modality.PDF:
+                    chunks = extract_pdf(raw, source)
+                elif source.modality is Modality.TEXT:
+                    chunks = tuple(text_chunks(source, raw.decode().splitlines(), limit=3000,
+                                               extractor_version="local-utf8", chunker_version="line-v1"))
+                elif source.modality is Modality.IMAGE:
+                    chunks = self.image(source, raw)
+                else:
+                    chunks = self.media(source, raw)
+                if not chunks or not all(item.citation.source == source for item in chunks):
+                    raise ValueError("a registered source failed local extraction")
+                if source.modality is not Modality.CODE:
+                    self.blobs[source.key] = chunks
+            else:
+                chunks = self.blobs[source.key]
+            documents.extend((chunk, tokens(chunk.text)) for chunk in chunks)
+        snapshot = tuple(replace(r.source(state), state=SourceState.ACTIVE) for r in approved)
+        return snapshot, tuple(documents)
+
+
+_STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
+            "s should that the their this to was were what when where which who why will with you".split())
+
+
+def tokens(text):
+    return Counter(t for t in re.findall(r"[a-z0-9]+", text.lower()) if len(t) >= 2 and t not in _STOP)
+
+
+def query(documents, scope, question, trace_id):
+    """This lexical diagnostic uses no ground-truth labels or remote model."""
+    allow = [(chunk, terms) for chunk, terms in documents if scope.permits(chunk)]
+    wanted = set(tokens(question))
+    if not wanted or not allow:
+        return Outcome((), (), ())
+    df = Counter(token for _, terms in allow for token in wanted & terms.keys())
+    avg = sum(sum(terms.values()) for _, terms in allow) / len(allow) or 1.0
+
+    def score(terms):
+        k = 1.2 * (0.25 + 0.75 * sum(terms.values()) / avg)
+        return sum(log(1 + (len(allow) - df[t] + 0.5) / (df[t] + 0.5))
+                   * (terms[t] * 2.2) / (terms[t] + k) for t in sorted(wanted & terms.keys()))
+
+    ranked = [(score(terms), chunk) for chunk, terms in allow]
+    top = tuple(chunk for score_, chunk in sorted(ranked, key=lambda row: (-row[0], row[1].key))[:8]
+                if score_ > 0)
+    # This conservative extractive control is diagnostic, not an answer-quality scorer.
+    picked = []
+    def choose(*, evidence, **_):
+        submitted = {item["evidence_id"] for item in evidence}
+        picked.extend(c for c in top if c.key in submitted)
+        candidates = []
+        for i, chunk in enumerate(picked):
+            for line in chunk.text.splitlines():
+                overlap = len(wanted & tokens(line).keys())
+                if overlap >= min(2, len(wanted)) and 1 <= len(line.strip()) <= 500:
+                    candidates.append((overlap, -i, line.strip(), chunk.key))
+        return [] if not candidates else [{"quote": max(candidates)[2], "evidence_id": max(candidates)[3]}]
+    result = answer(question, top, authorize=lambda: scope, choose_quotes=choose)
+    ids = {c.evidence_id for c in result.claims}
+    return Outcome(top, tuple(picked), tuple(c for c in picked if c.key in ids))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("dataset", type=Path)
+    parser.add_argument("--frame-helper", required=True, type=Path)
+    parser.add_argument("--speech-helper", required=True, type=Path)
+    parser.add_argument("--image-helper", required=True, type=Path)
+    parser.add_argument("--private-report", type=Path, help="New local report file outside the repo")
+    args = parser.parse_args()
+    if any(not p.is_absolute() or not p.is_file() for p in
+           (args.frame_helper, args.speech_helper, args.image_helper)):
+        parser.error("supply absolute paths to the three trusted compiled Mac helpers")
+    if args.private_report is not None and args.private_report.resolve().is_relative_to(ROOT):
+        parser.error("write the private report outside the repository")
+    benchmark = load_benchmark(args.dataset)
+    with TemporaryDirectory(prefix="foundry-state-eval-") as work:
+        backend = LocalIndex(Path(work), image_helper=args.image_helper, frame_helper=args.frame_helper,
+                             speech_helper=args.speech_helper)
+        rows = evaluate(benchmark, prepare=backend.prepare, query=query)
+    if args.private_report is not None:
+        fd = os.open(args.private_report, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            for row in rows:
+                stream.write(json.dumps(row, ensure_ascii=True) + "\n")
+    print(json.dumps({"cases": len(rows), "states": Counter(r["state"] for r in rows),
+                      "group_counts": Counter(r["group"] for r in rows),
+                      "traces": len({r["trace_id"] for r in rows}), "baseline": "offline-lexical-control",
+                      "answer_quality_scored": False}))
+
+
+if __name__ == "__main__":
+    main()

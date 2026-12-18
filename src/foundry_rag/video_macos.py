@@ -10,7 +10,7 @@ from .video_ingestion import Observation
 class MacVideoOCR:
     """Call a trusted compiled AVFoundation/Vision helper on exact source bytes."""
 
-    def __init__(self, executable, video, *, speech=None):
+    def __init__(self, executable, video, *, speech=None, audio_only=False):
         self.executable = Path(executable).resolve(strict=True)
         if not self.executable.is_file() or not isinstance(video, bytes) or not 1 <= len(video) <= 64 * 1024 ** 2:
             raise ValueError("expected a trusted helper and bounded immutable video")
@@ -18,6 +18,7 @@ class MacVideoOCR:
         if self.speech is not None and not self.speech.is_file():
             raise ValueError("expected a trusted speech helper")
         self.video = video
+        self.suffix = ".wav" if audio_only else ".mp4"
         self.temp = None
 
     def __enter__(self):
@@ -25,7 +26,7 @@ class MacVideoOCR:
             raise RuntimeError("video source already open")
         self.temp = TemporaryDirectory(prefix="foundry-video-")
         try:
-            self.path = Path(self.temp.name) / "source.mp4"
+            self.path = Path(self.temp.name) / ("source" + self.suffix)
             self.path.write_bytes(self.video)
         except BaseException:
             self.__exit__(None, None, None)
@@ -35,6 +36,16 @@ class MacVideoOCR:
     def __exit__(self, *_):
         self.temp.cleanup()
         self.temp = None
+
+    def duration_ms(self):
+        if self.temp is None:
+            raise ValueError("media source is not open")
+        result = subprocess.run([str(self.executable), str(self.path), "--duration"],
+                                check=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                timeout=10).stdout.strip()
+        if not result.isdigit() or not 1 <= len(result) <= 7 or not 1 <= int(result) <= 1_200_000:
+            raise ValueError("invalid local media duration")
+        return int(result)
 
     def _check_window(self, video, start, end):
         if (self.temp is None or video is not self.video or type(start) is not int
