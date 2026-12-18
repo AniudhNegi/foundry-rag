@@ -86,7 +86,7 @@ class GitHubRuntimeTests(TestCase):
         settings = {'FOUNDRY_T26_GITHUB': '1', 'AZURE_CLIENT_ID': 'fixture', 'FOUNDRY_GITHUB_APP_ID': '100',
                     'FOUNDRY_COSMOS_ENDPOINT': 'https://fixture.documents.azure.com',
                     'FOUNDRY_GITHUB_WEBHOOK_SECRET_REFS': 'https://fixturevault.vault.azure.net/secrets/hook/' + 'a' * 32}
-        with patch.object(github_runtime, 'ManagedIdentityCredential'), patch.object(github_runtime, 'FailureQuery') as scan:
+        with patch.object(github_runtime, 'worker_identity'), patch.object(github_runtime, 'FailureQuery') as scan:
             with github_runtime.services(settings) as (_, outbox, _, _):
                 self.assertIsNone(outbox.scan)
             scan.assert_not_called()
@@ -94,6 +94,13 @@ class GitHubRuntimeTests(TestCase):
                 self.assertIsNotNone(outbox.scan)
             scan.assert_called_once()
             scan.return_value.close.assert_called_once()
+
+    def test_worker_identity_is_reused_and_network_attempts_are_bounded(self):
+        github_runtime.worker_identity.cache_clear()
+        self.addCleanup(github_runtime.worker_identity.cache_clear)
+        with patch.object(github_runtime, 'ManagedIdentityCredential') as factory:
+            self.assertIs(github_runtime.worker_identity('fixture'), github_runtime.worker_identity('fixture'))
+            factory.assert_called_once_with(client_id='fixture', connection_timeout=2, read_timeout=3, retry_total=0)
 
     def test_actual_servicebus_message_contains_only_opaque_ids_and_stable_trace(self):
         key, trace = 'a' * 64, 'b' * 32
