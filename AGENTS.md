@@ -20,3 +20,15 @@
 ## Azure subscription and billing guardrail
 
 Never change Azure subscription or billing settings or make subscription or billing decisions on the owner's behalf. Do not switch subscriptions, request quota, provision billable resources, or run commands that commit the owner to Azure charges. Keep Azure checks read-only and validate infrastructure templates offline. If work would require a billing decision or Azure provisioning, stop that part and continue independent local work.
+
+## Current bounded T26 authorization (2026-12-18)
+
+The owner explicitly authorized the Azure resources and read-only GitHub App setup
+needed to complete live T26 and then continue T27, within the cumulative INR 5,000
+project cap. This overrides the provisioning prohibition only for that scope.
+Never change the subscription/offer, billing settings or plan; do not request quota.
+Use a maximum INR 750 additional runtime allowance, a four-hour hard run window and
+independent exact-inventory cleanup starting no later than +2h45m. Arm and verify
+cleanup before provisioning the hourly-billed test runtime. Keep the standard
+credential-only Key Vault for the project; no hourly compute is retained there.
+Record observed costs separately from delayed/unsettled usage. No private datasets.

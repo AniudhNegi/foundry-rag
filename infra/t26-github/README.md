@@ -1,7 +1,8 @@
 # T26 GitHub App candidate
 
-Status: implemented and verified locally; App registration/installation and live
-Azure acceptance are pending. This directory does not deploy any resources.
+Status: implemented and verified locally; live continuation is now authorized.
+App registration/installation and live acceptance are pending. The default-off
+live templates require the independent cleanup gate described below.
 The owner selected `AniudhNegi/foundry-rag`, repository ID `1499772511`, account
 ID `69972736`, default branch `main`. The identifiers were read from GitHub;
 [the non-secret selection profile](selected-repository.json) deliberately has no
@@ -120,11 +121,51 @@ alone does not establish an installed App. The live gate still needs an approved
 webhook host, Key Vault, App registration/installation, pinned secret versions,
 identity/network configuration and a live delivery/redelivery check. The repo's
 Azure guardrail forbids provisioning or charge-committing operations, so this
-part is blocked until separately authorized. Subscription/billing settings stay
-unchanged. T26 must not be marked fully complete from the offline test evidence.
+part was blocked at cbac20f and is now explicitly authorized as recorded below.
+Subscription/billing settings stay unchanged. T26 must not be marked fully
+complete from the offline test evidence.
 
 Protocol references: [GitHub signature validation](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries),
 [redelivery guidance](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks),
 [App manifests](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-from-a-manifest),
 [App and installation token REST endpoints](https://docs.github.com/en/rest/apps/apps),
 and [Key Vault secret-version reads](https://learn.microsoft.com/en-us/rest/api/keyvault/secrets/get-secret/get-secret).
+
+## Authorized live continuation (2026-12-18)
+
+The owner authorized required Azure resources and App setup within the cumulative
+INR 5,000 project cap, without subscription/offer/billing changes. The observed
+project-group month-to-date cost was INR 331.8383; reserve INR 2,000 for earlier
+unsettled usage and bound this additional runtime to INR 750. Reports lag and
+are not a cutoff mechanism. UK South retail Premium Service Bus pricing returned
+INR 86.1729 per messaging-unit hour; one unit, six private endpoints, 400 RU/s and
+a scale-limited Flex host fit the conservative four-hour allowance.
+
+`vault.bicep` creates a credential-only standard Key Vault and the owner's
+vault-scoped setup grant. Keep that vault for the project: secrets do not require
+an hourly compute instance. Bootstrap allows only the operator IPv4 under Entra
+and RBAC; disable public access after setup. No secrets are template parameters.
+
+`live.bicep` defaults off. Its runtime stack contains the identity, private VNet,
+private endpoints/DNS, Strong Cosmos catalog, private Premium Service Bus,
+versioned storage, scoped grants and Functions Flex host. Ingress permits only
+GitHub hook CIDRs and the operator IPv4. Temporary operator firewall exceptions
+for storage/Cosmos support package upload, mapping bootstrap and acceptance;
+close them after verification. The document API is not made public.
+
+Before creating the hourly runtime, compile/validate the template, preview and
+review all new IDs, run tests and exact-commit CI, and arm `t26-teardown.yml` with
+the immutable inventory and absolute timestamps. The independent runner starts
+cleanup by +2h45m and verifies absence by +4h even if the Mac disconnects. It has
+read/delete permissions for run resource types, no provisioning or secret-read
+permission, and no vault-delete permission. Existing Foundry resources and the
+credential vault must not be adopted into its inventory.
+
+Build the allowlisted Linux package with `scripts/package_github.py` and pinned
+runtime dependencies in this directory. Use `python -m foundry_rag.github_setup`
+on loopback for the owner registration flow: a one-use state protects the
+callback, generated PEM/webhook values go directly from GitHub into Vault, and
+only App metadata and pinned secret references are written locally. The unused
+OAuth client-secret response is discarded. Never expose the callback code or
+store credential values in a log, environment setting, deployment output or
+public artifact. Registration and live delivery evidence are still pending.

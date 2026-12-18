@@ -1,0 +1,4 @@
+-r ../../requirements-ingestion.txt
+-r ../../requirements-entra.txt
+azure-functions==1.26.0
+pypdf==6.21.4

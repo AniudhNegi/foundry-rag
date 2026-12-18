@@ -24,10 +24,10 @@ def fingerprint(manifest):
     return hashlib.sha256(json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
-def validate(manifest, expected_hash):
+def validate(manifest, expected_hash, *, run_type=Run):
     if fingerprint(manifest) != expected_hash:
         raise ValueError("reviewed manifest hash differs")
-    run = Run.from_record(manifest["run"])
+    run = run_type.from_record(manifest["run"])
     rows = manifest["resources"]
     prefix = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
     if not isinstance(rows, list) or not rows:
@@ -120,8 +120,8 @@ def verify_permissions(run, rows, azure):
             raise ValueError("cleanup identity lacks a required read or delete action")
 
 
-def arm(manifest, expected_hash, azure, now):
-    run = validate(manifest, expected_hash)
+def arm(manifest, expected_hash, azure, now, *, run_type=Run):
+    run = validate(manifest, expected_hash, run_type=run_type)
     if not utc(now) < utc(run.started) <= utc(now) + timedelta(minutes=2):
         raise ValueError("arm before the run clock starts")
     if azure.call("GET", stack_id(run), "2024-03-01") is not None:
@@ -135,8 +135,8 @@ def arm(manifest, expected_hash, azure, now):
             "runner": os.environ.get("GITHUB_RUN_ID", "local-rehearsal")}
 
 
-def tick(manifest, azure, now):
-    run = validate(manifest, fingerprint(manifest))
+def tick(manifest, azure, now, *, run_type=Run):
+    run = validate(manifest, fingerprint(manifest), run_type=run_type)
     stack = azure.call("GET", stack_id(run), "2024-03-01")
     if utc(now) < utc(run.watch_at):
         return "waiting"
@@ -163,12 +163,12 @@ def tick(manifest, azure, now):
     return "verified-absent"
 
 
-def watch(manifest, azure, clock=lambda: datetime.now(timezone.utc), pause=time.sleep):
-    run = validate(manifest, fingerprint(manifest))
+def watch(manifest, azure, clock=lambda: datetime.now(timezone.utc), pause=time.sleep, *, run_type=Run):
+    run = validate(manifest, fingerprint(manifest), run_type=run_type)
     while True:
         now = clock()
         try:
-            state = tick(manifest, azure, now)
+            state = tick(manifest, azure, now, run_type=run_type)
             print(json.dumps({"phase": state, "at": now.isoformat()}), flush=True)
             if state == "verified-absent":
                 return

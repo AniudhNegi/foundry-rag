@@ -42,6 +42,14 @@ These choices specify the intended system. Implementation and deployment status 
 | One persistent delivery record doubles as the outbox job | Persist before HTTP acknowledgment; repeated delivery IDs cannot create another job. Stable broker IDs and consumer deduplication handle ambiguous acknowledgments without claiming exactly-once transport. |
 | Version-pinned Key Vault App PEM/webhook secrets, narrowed ephemeral tokens | No PAT or plaintext-secret environment fallback. Verify the read-only App/installation/account and one selected repository before issuing a fetch token. Live Vault/installation acceptance remains pending authorization. |
 
+## Bounded live T26 continuation
+
+| Choice | Reason and scope |
+|---|---|
+| Persistent credential-only Vault, disposable hourly runtime | Preserve installation credentials for T27 without leaving a Premium namespace or compute running indefinitely. The exact runtime stack is independently deleted; the vault cannot be deleted by its cleanup identity. |
+| Four-hour maximum with cleanup by +2h45m; INR 750 runtime reserve | The owner authorized INR 5,000 cumulatively. INR 331.8383 was reported, with INR 2,000 conservatively reserved for delayed prior usage. Independent deletion, not budget reports or a sleeping Mac, limits the run. |
+| Loopback manifest conversion writes credentials directly to Vault | The browser handles owner registration; the one-use callback exchanges the code and stores PEM/webhook values without printing or persisting plaintext credentials. |
+
 ## Open decisions
 
 | Question | Inputs and resolution task |
