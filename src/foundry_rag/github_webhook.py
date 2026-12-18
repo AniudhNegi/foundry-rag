@@ -173,7 +173,10 @@ class GitHubOutbox:
         return row
 
     def persist(self, job):
-        row = self.validate(self.store.create('jobs', job))
+        # A redelivery can reuse the strong point-read instead of attempting a
+        # write known to conflict. Conditional create still handles racing first deliveries.
+        existing = self.store.lookup_job(job['sourceKey'], job['id'])
+        row = self.validate(existing if existing is not None else self.store.create('jobs', job))
         if any(row[k] != job[k] for k in _FIELDS if k != 'phase'):
             raise GitHubDenied('delivery identity conflict')
         return row

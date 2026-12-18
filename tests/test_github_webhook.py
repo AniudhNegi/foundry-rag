@@ -115,6 +115,16 @@ class GitHubWebhookTests(TestCase):
         self.assertEqual(self.call(payload=payload)[:2], (202, {'state': 'ignored'}))
         self.assertEqual(list(self.pending()), [])
 
+    def test_redelivery_reuses_persisted_job_without_another_create(self):
+        code, first, _ = self.call()
+        self.assertEqual(code, 202)
+        with patch.object(self.store, 'create', side_effect=AssertionError('duplicate write')):
+            code, replay, _ = self.call()
+            self.assertEqual((code, replay['job_id'], replay['trace_id']),
+                             (202, first['job_id'], first['trace_id']))
+            self.assertEqual(self.call(payload={**self.payload, 'after': 'b' * 40})[0], 403)
+        self.assertEqual(len(list(self.pending())), 1)
+
     def test_same_delivery_with_different_signed_body_is_refused(self):
         self.assertEqual(self.call()[0], 202)
         payload = {**self.payload, 'after': 'b' * 40}
