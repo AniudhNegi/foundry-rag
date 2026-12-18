@@ -202,3 +202,11 @@ duration and outcome. Acceptance can inspect them through the authorized
 Container Apps console log stream. The request body, access token and response
 text are excluded from these records. Persistent export and cross-service
 propagation still belong to monitoring tasks.
+
+
+A resumed synthetic attempt can choose shorter windows with
+`Run.new(..., cleanup_after=timedelta(minutes=45), expire_after=timedelta(minutes=90))`.
+Record validation preserves those timestamps and rejects a cleanup interval
+beyond 2h45m or a lifetime beyond four hours. Older four-hour run records
+remain valid. The watchdog recognizes Azure's lower-case deleting state and
+waits for completion without resubmitting deletion on each poll.

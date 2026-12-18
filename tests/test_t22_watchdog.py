@@ -84,6 +84,13 @@ class WatchdogTests(unittest.TestCase):
         self.azure.permissions[0]["notActions"] = ["*/fakeChildren/delete"]
         self.arm()
 
+    def test_short_run_manifest_keeps_its_cleanup_and_expiry(self):
+        run = watchdog.Run.new("mock22", self.started, "a" * 32,
+                               self.started + timedelta(minutes=45),
+                               cleanup_after=timedelta(minutes=45), expire_after=timedelta(minutes=90))
+        manifest = {**self.manifest, "run": asdict(run)}
+        self.assertEqual(watchdog.validate(manifest, watchdog.fingerprint(manifest)), run)
+
     def test_existing_stack_cannot_be_adopted(self):
         self.azure.deploy()
         with self.assertRaises(ValueError):
@@ -117,8 +124,9 @@ class WatchdogTests(unittest.TestCase):
         self.azure.deploy([])
         self.assertEqual(watchdog.tick(self.manifest, self.azure, watchdog.utc(self.run.watch_at)), "deleting")
         self.azure.deploy()
-        self.azure.stack["properties"]["provisioningState"] = "Deleting"
-        watchdog.tick(self.manifest, self.azure, watchdog.utc(self.run.watch_at))
+        for state in ("Deleting", "deleting"):
+            self.azure.stack["properties"]["provisioningState"] = state
+            watchdog.tick(self.manifest, self.azure, watchdog.utc(self.run.watch_at))
         self.assertEqual(len(self.azure.deletes), 1)
 
     def test_absent_stack_with_remaining_resources_cannot_report_success(self):

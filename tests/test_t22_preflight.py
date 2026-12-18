@@ -109,6 +109,23 @@ class DeadlineTests(unittest.TestCase):
             with self.assertRaises(FileExistsError):
                 self.run.write_once(target)
 
+    def test_shorter_windows_round_trip_without_extending_the_maximum(self):
+        run = deadline.Run.new("mock22", self.start, "a" * 32, self.start + timedelta(minutes=45),
+                               cleanup_after=timedelta(minutes=45), expire_after=timedelta(minutes=90))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "run.json"
+            run.write_once(target)
+            self.assertEqual(deadline.Run.read(target), run)
+        self.assertEqual(run.phase(self.start + timedelta(minutes=90)), "overdue-cleanup")
+
+    def test_reject_extended_or_inverted_windows(self):
+        for cleanup, expires in ((timedelta(minutes=45), timedelta(hours=5)),
+                                 (timedelta(hours=3), timedelta(hours=4)),
+                                 (timedelta(minutes=90), timedelta(minutes=45))):
+            with self.assertRaises(ValueError):
+                deadline.Run.new("mock22", self.start, "a" * 32, self.start + timedelta(minutes=10),
+                                 cleanup_after=cleanup, expire_after=expires)
+
     def test_cleanup_fails_on_ownership_or_inventory_mismatch(self):
         r = self.run
         path = f"/subscriptions/{r.subscription}/resourceGroups/{r.resource_group}"

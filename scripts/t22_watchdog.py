@@ -27,9 +27,7 @@ def fingerprint(manifest):
 def validate(manifest, expected_hash):
     if fingerprint(manifest) != expected_hash:
         raise ValueError("reviewed manifest hash differs")
-    run = Run(**manifest["run"])
-    if Run.new(run.run_id, run.started, run.watch_id, run.watch_at) != run:
-        raise ValueError("invalid run scope")
+    run = Run.from_record(manifest["run"])
     rows = manifest["resources"]
     prefix = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
     if not isinstance(rows, list) or not rows:
@@ -153,7 +151,7 @@ def tick(manifest, azure, now):
         if not actual <= expected:
             raise ValueError("unreviewed resource in stack")
         state = stack.get("properties", {}).get("provisioningState")
-        if state != "Deleting":
+        if str(state).casefold() != "deleting":
             azure.call("DELETE", stack_id(run), "2024-03-01",
                        {"unmanageAction.Resources": "delete", "unmanageAction.ResourceGroups": "detach",
                         "unmanageAction.ManagementGroups": "detach"})

@@ -36,9 +36,14 @@ class Run:
     watch_at: str
 
     @classmethod
-    def new(cls, run_id, started, watch_id, watch_at):
+    def new(cls, run_id, started, watch_id, watch_at, *,
+            cleanup_after=CLEANUP_AFTER, expire_after=EXPIRE_AFTER):
         started, watch_at = utc(started), utc(watch_at)
-        cleanup, expires = started + CLEANUP_AFTER, started + EXPIRE_AFTER
+        if (not isinstance(cleanup_after, timedelta) or not isinstance(expire_after, timedelta)
+                or not timedelta(0) < cleanup_after < expire_after <= EXPIRE_AFTER
+                or cleanup_after > CLEANUP_AFTER):
+            raise ValueError("run windows must fit within the approved maximum")
+        cleanup, expires = started + cleanup_after, started + expire_after
         if not re.fullmatch(r"[a-z0-9]{6,12}", run_id):
             raise ValueError("invalid synthetic run ID")
         if (not re.fullmatch(r"[a-f0-9]{32}", watch_id)
@@ -49,11 +54,19 @@ class Run:
                    watch_id, watch_at.isoformat())
 
     @classmethod
-    def read(cls, path):
-        record = cls(**json.loads(Path(path).read_text()))
-        if cls.new(record.run_id, record.started, record.watch_id, record.watch_at) != record:
+    def from_record(cls, value):
+        record = cls(**value)
+        begun = utc(record.started)
+        expected = cls.new(record.run_id, record.started, record.watch_id, record.watch_at,
+                           cleanup_after=utc(record.cleanup) - begun,
+                           expire_after=utc(record.expires) - begun)
+        if expected != record:
             raise ValueError("run scope or deadlines do not match the policy")
         return record
+
+    @classmethod
+    def read(cls, path):
+        return cls.from_record(json.loads(Path(path).read_text()))
 
     def write_once(self, path):
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
