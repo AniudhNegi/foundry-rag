@@ -140,12 +140,12 @@ def tokens(text):
     return Counter(t for t in re.findall(r"[a-z0-9]+", text.lower()) if len(t) >= 2 and t not in _STOP)
 
 
-def query(documents, scope, question, trace_id):
-    """This lexical diagnostic uses no ground-truth labels or remote model."""
+def lexical(documents, scope, question, *, limit):
+    """BM25 over only the authorized active corpus."""
     allow = [(chunk, terms) for chunk, terms in documents if scope.permits(chunk)]
     wanted = set(tokens(question))
     if not wanted or not allow:
-        return Outcome((), (), ())
+        return ()
     df = Counter(token for _, terms in allow for token in wanted & terms.keys())
     avg = sum(sum(terms.values()) for _, terms in allow) / len(allow) or 1.0
 
@@ -155,8 +155,14 @@ def query(documents, scope, question, trace_id):
                    * (terms[t] * 2.2) / (terms[t] + k) for t in sorted(wanted & terms.keys()))
 
     ranked = [(score(terms), chunk) for chunk, terms in allow]
-    top = tuple(chunk for score_, chunk in sorted(ranked, key=lambda row: (-row[0], row[1].key))[:8]
-                if score_ > 0)
+    return tuple(chunk for score_, chunk in sorted(ranked, key=lambda row: (-row[0], row[1].key))[:limit]
+                 if score_ > 0)
+
+
+def query(documents, scope, question, trace_id):
+    """This lexical diagnostic uses no ground-truth labels or remote model."""
+    wanted = set(tokens(question))
+    top = lexical(documents, scope, question, limit=8)
     # This conservative extractive control is diagnostic, not an answer-quality scorer.
     picked = []
     def choose(*, evidence, **_):
