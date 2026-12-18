@@ -105,6 +105,14 @@ function locationLabel(locator) {
         }
         return "Line " + locator.line_start;
     }
+    if (Array.isArray(locator.box) && locator.box.length === 4
+            && locator.box.every(value => Number.isFinite(value) && value >= 0 && value <= 1)
+            && Number.isInteger(locator.image_width) && Number.isInteger(locator.image_height)) {
+        const [x0, y0, x1, y1] = locator.box.map((value, index) =>
+            Math.round(value * (index % 2 ? locator.image_height : locator.image_width)));
+        const kind = locator.image_provenance === "ocr" ? "OCR" : "Visual description";
+        return kind + " · image area " + x0 + "," + y0 + " to " + x1 + "," + y1 + " px (top-left origin)";
+    }
     if (Number.isInteger(locator.start_ms)) return locator.start_ms / 1000 + " s";
     return "Evidence";
 }

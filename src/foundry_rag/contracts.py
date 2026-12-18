@@ -98,6 +98,9 @@ class Citation:
     box: tuple = None
     start_ms: int = None
     end_ms: int = None
+    image_width: int = None
+    image_height: int = None
+    image_provenance: str = None
 
     def __post_init__(self):
         if not isinstance(self.source, SourceVersion):
@@ -143,6 +146,13 @@ class Citation:
             x0, y0, x1, y1 = self.box
             if not (0 <= x0 < x1 <= 1 and 0 <= y0 < y1 <= 1):
                 raise ValueError("image rectangle must be normalized and ordered")
+        image_meta = (self.image_width, self.image_height, self.image_provenance)
+        if any(value is not None for value in image_meta) and (
+                self.source.modality is not Modality.IMAGE
+                or not integer_at_least(self.image_width, 1) or not integer_at_least(self.image_height, 1)
+                or self.image_width > 4096 or self.image_height > 4096
+                or self.image_provenance not in {"ocr", "visual_description"}):
+            raise ValueError("invalid image evidence metadata")
         if "start_ms" in required and not (
             integer_at_least(self.start_ms, 0)
             and integer_at_least(self.end_ms, self.start_ms + 1)
@@ -152,10 +162,11 @@ class Citation:
     @property
     def key(self):
         box = tuple(float(value) + 0.0 for value in self.box) if self.box else None
-        return digest(
-            self.source.key, self.page, self.line_start, self.line_end, self.path,
-            self.commit, box, self.start_ms, self.end_ms,
-        )
+        fields = (self.source.key, self.page, self.line_start, self.line_end, self.path,
+                  self.commit, box, self.start_ms, self.end_ms)
+        if self.image_provenance is not None:
+            return digest(*fields, self.image_width, self.image_height, self.image_provenance)
+        return digest(*fields)
 
 
 @dataclass(frozen=True)
