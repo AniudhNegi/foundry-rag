@@ -16,6 +16,7 @@ var roles = {
   secretReader: '4633458b-17de-408a-b874-0445c86b69e6'
   secretOfficer: 'b86a8fe4-44ce-4948-aee5-eccb2c155cd7'
   busSender: '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
+  busReceiver: '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
 }
 resource worker 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   name: '${prefix}-worker'
@@ -161,6 +162,12 @@ resource busAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
   name: guid(sync.id, worker.id, roles.busSender)
   properties: { principalId: worker.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.busSender) }
 }
+// Prerequisite for the next task's snapshot worker; scoped to this disposable queue.
+resource snapshotReceiverAccess 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
+  scope: sync
+  name: guid(sync.id, worker.id, roles.busReceiver)
+  properties: { principalId: worker.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', roles.busReceiver) }
+}
 var cosmosGrants = [
   { container: 'sources', identity: worker.id, worker: true, role: '00000000-0000-0000-0000-000000000001' }
   { container: 'jobs', identity: worker.id, worker: true, role: '00000000-0000-0000-0000-000000000002' }
@@ -243,6 +250,7 @@ output inventory array = concat([
   { id: bus.id, apiVersion: '2024-01-01' }
   { id: sync.id, apiVersion: '2024-01-01' }
   { id: busAccess.id, apiVersion: roleVersion }
+  { id: snapshotReceiverAccess.id, apiVersion: roleVersion }
   { id: plan.id, apiVersion: '2024-11-01' }
   { id: app.id, apiVersion: '2024-11-01' }
 ], containersInventory, collectionsInventory, endpointsInventory, zonesInventory, zoneLinksInventory, zoneGroupsInventory, storageAccessInventory, vaultAccessInventory, cosmosAccessInventory)
