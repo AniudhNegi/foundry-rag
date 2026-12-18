@@ -122,9 +122,10 @@ class GitHubApp:
             if expires_at.tzinfo is None:
                 raise ValueError
             expires = expires_at.astimezone(timezone.utc).timestamp()
+            # Treat opaque and stateless GitHub credentials alike; allow only safe header characters.
             if (not read_only(row['permissions']) or not 60 < expires - self.clock() <= 3600
                     or [r['id'] for r in row['repositories']] != [repository_id]
-                    or not isinstance(row['token'], str) or not re.fullmatch(r'[A-Za-z0-9_]{20,512}', row['token'])):
+                    or not isinstance(row['token'], str) or not re.fullmatch(r'[A-Za-z0-9._~-]{1,4096}', row['token'])):
                 raise ValueError
             return row['token']  # Ephemeral, narrowed to exactly one selected repository. Never persisted.
         except (ValueError, TypeError, KeyError, AttributeError):

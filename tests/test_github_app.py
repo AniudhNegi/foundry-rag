@@ -57,6 +57,15 @@ class GitHubAppTests(TestCase):
         self.assertEqual(len(self.calls), 3)
         self.assertNotIn(self.pem, repr(self.app.__dict__))
 
+    def test_stateless_installation_tokens_are_supported_without_relaxing_header_safety(self):
+        token = 'ghs_100_' + 'fixture-header.payload.' + 'signature-_' * 55
+        self.token_response['token'] = token
+        self.assertEqual(self.app.installation_token(200, 300, 400), token)
+        for invalid in (token + '\r\nInjected: yes', 'x' * 4097, ''):
+            self.token_response['token'] = invalid
+            with self.assertRaises(GitHubDenied):
+                self.app.installation_token(200, 300, 400)
+
     def test_broad_permissions_all_repositories_suspension_or_wrong_identity_fail_closed(self):
         for mutation in ({'repository_selection': 'all'}, {'suspended_at': '2026-12-01T00:00:00Z'},
                          {'app_id': 101}, {'permissions': {'contents': 'write', 'metadata': 'read'}}):
