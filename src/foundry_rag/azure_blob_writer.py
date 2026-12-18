@@ -5,9 +5,9 @@ import hashlib
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
-from .azure_blob import MAX_PREVIEW_BYTES, BlobError, BlobSlice, _CONTAINER, _ENDPOINT, _get, _headers
+from .azure_blob import MAX_AUDIO_PREVIEW_BYTES, MAX_PREVIEW_BYTES, BlobError, BlobSlice, _CONTAINER, _ENDPOINT, _get, _headers
 from .azure_models import _NoRedirect
-from .contracts import Citation, SourceState
+from .contracts import Citation, Modality, SourceState
 from .provider_retry import retry_after_seconds
 
 
@@ -42,19 +42,29 @@ class AzureBlobWriter:
         self.get = get
 
     def save(self, citation, data):
-        """Stage a complete bounded artifact; keep its locator in a trusted catalog."""
+        """Stage a complete bounded text artifact in the trusted derived container."""
+        return self._save(citation, data, "previews", "application/octet-stream", MAX_PREVIEW_BYTES)
+
+    def save_audio(self, citation, data):
+        from .audio_ingestion import pcm
+        if not isinstance(citation, Citation) or citation.source.modality is not Modality.AUDIO:
+            raise ValueError("audio preview requires an audio citation")
+        pcm(data, limit=MAX_AUDIO_PREVIEW_BYTES)
+        return self._save(citation, data, "audio-previews", "audio/wav", MAX_AUDIO_PREVIEW_BYTES)
+
+    def _save(self, citation, data, directory, media_type, limit):
         if not isinstance(citation, Citation) or citation.source.state is not SourceState.STAGED:
             raise ValueError("preview writes require a staged citation")
-        if not isinstance(data, bytes) or not 1 <= len(data) <= MAX_PREVIEW_BYTES:
+        if not isinstance(data, bytes) or not 1 <= len(data) <= limit:
             raise ValueError("preview must be nonempty bytes within the preview limit")
-        name = f"previews/{citation.source.key}/{citation.key}/{hashlib.sha256(data).hexdigest()}"
+        name = f"{directory}/{citation.source.key}/{citation.key}/{hashlib.sha256(data).hexdigest()}"
         url = f"{self.endpoint}/{self.container}/{name}"
         common = _headers(self.get_token)
         # MD5 verifies transport integrity. SHA-256 names the artifact.
         checksum = base64.b64encode(hashlib.md5(data, usedforsecurity=False).digest()).decode("ascii")
         status, headers = self.put(url, {
             **common, "x-ms-blob-type": "BlockBlob", "If-None-Match": "*",
-            "Content-Type": "application/octet-stream", "Content-Length": str(len(data)),
+            "Content-Type": media_type, "Content-Length": str(len(data)),
             "Content-MD5": checksum,
         }, data)
         replay = status in (409, 412)

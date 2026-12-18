@@ -2,7 +2,13 @@
 
 const el = (id) => document.getElementById(id);
 const status = (message) => { el("status").textContent = message; };
-const clear = () => { el("claims").replaceChildren(); el("preview").textContent = ""; };
+let previewAudio = null;
+const clearAudio = () => {
+    if (previewAudio) URL.revokeObjectURL(previewAudio);
+    previewAudio = null;
+    el("preview").textContent = "";
+};
+const clear = () => { el("claims").replaceChildren(); clearAudio(); };
 const controls = ["read", "write", "collection", "source", "file", "question", "upload", "check", "ask", "failures",
     "github-installation", "github-repository", "github-branch", "github-policy", "github-job",
     "github-connect", "github-check"].filter(id => el(id));
@@ -48,6 +54,30 @@ async function request(path, tokenId, body, contentType = "application/json") {
         throw new Error("The request failed. Try again or contact the operator.");
     }
     return response.json();
+}
+
+async function openAudio(citationURL, mediaURL, label) {
+    if (mediaURL !== citationURL + "/media") throw new Error("Audio citation is invalid.");
+    const token = (typeof window !== "undefined" && window.foundryGetAccessToken)
+        ? window.foundryGetAccessToken() : el("read").value.trim();
+    if (!token) throw new Error("Enter the read token.");
+    const response = await fetch(mediaURL, {headers: {Authorization: "Bearer " + token},
+        credentials: "omit", redirect: "error", cache: "no-store"});
+    if (!response.ok || response.headers.get("Content-Type") !== "audio/wav") {
+        throw new Error("Audio preview is unavailable or your access has changed.");
+    }
+    const size = Number(response.headers.get("Content-Length"));
+    if (!Number.isInteger(size) || size < 46 || size > 384044) throw new Error("Audio preview is invalid.");
+    const audio = await response.blob();
+    if (audio.size !== size) throw new Error("Audio preview is incomplete.");
+    previewAudio = URL.createObjectURL(audio);
+    const player = document.createElement("audio");
+    player.controls = true;
+    player.preload = "metadata";
+    player.src = previewAudio;
+    el("preview").textContent = label + "\n";
+    el("preview").append(player);
+    player.play().catch(() => {});
 }
 
 async function run(callback) {
@@ -113,7 +143,10 @@ function locationLabel(locator) {
         const kind = locator.image_provenance === "ocr" ? "OCR" : "Visual description";
         return kind + " · image area " + x0 + "," + y0 + " to " + x1 + "," + y1 + " px (top-left origin)";
     }
-    if (Number.isInteger(locator.start_ms)) return locator.start_ms / 1000 + " s";
+    if (Number.isInteger(locator.start_ms)) {
+        const start = (locator.start_ms / 1000).toFixed(3);
+        return Number.isInteger(locator.end_ms) ? start + "–" + (locator.end_ms / 1000).toFixed(3) + " s" : start + " s";
+    }
     return "Evidence";
 }
 
@@ -137,10 +170,14 @@ el("ask").addEventListener("click", () => run(async () => {
         const button = document.createElement("button");
         button.textContent = "Open " + locationLabel(claim.locator);
         button.addEventListener("click", () => run(async () => {
-            el("preview").textContent = "";
+            clearAudio();
             const preview = await request(claim.citation_url, "read");
             if (preview.version !== claim.version) throw new Error("The cited version is no longer available.");
-            el("preview").textContent = locationLabel(preview.locator) + "\n" + preview.text;
+            if (preview.media_url !== undefined) {
+                await openAudio(claim.citation_url, preview.media_url, locationLabel(preview.locator));
+            } else {
+                el("preview").textContent = locationLabel(preview.locator) + "\n" + preview.text;
+            }
             status("Citation opened.");
         }));
         el("claims").append(quote, button);

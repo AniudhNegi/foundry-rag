@@ -10,7 +10,7 @@ import jwt
 from .azure_blob import BlobError
 from .azure_models import FoundryError
 from .azure_search import SearchError
-from .contracts import JobState
+from .contracts import JobState, Modality
 from .cosmos_publication import CatalogError
 from .document_flow import DocumentQuery
 from .rerank import RerankUnavailable
@@ -18,7 +18,7 @@ from .rerank import RerankUnavailable
 _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
 _SOURCE = r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/"
 _ROUTE = re.compile(_SOURCE + "status")
-_QUERY_ROUTE = re.compile(_SOURCE + r"(answer|citations/([0-9a-f]{64}))")
+_QUERY_ROUTE = re.compile(_SOURCE + r"(answer|citations/([0-9a-f]{64})(/media)?)")
 _STATES = {state.value for state in JobState} | {"revoked"}
 _MAX_BODY = 16_384
 _JSON_HEADERS = (("Content-Type", "application/json"), ("Cache-Control", "no-store"),
@@ -157,7 +157,7 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
         route = _QUERY_ROUTE.fullmatch(environ.get("PATH_INFO", ""))
         if route is None:
             return status_route(environ, start_response)
-        collection, source, action, evidence_id = route.groups()
+        collection, source, action, evidence_id, media = route.groups()
 
         def send(code, payload, extra=()):
             start_response(code, list(_JSON_HEADERS + extra))
@@ -178,7 +178,8 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
             return allowed(principal, collection, source) is True
 
         def read_version(version):
-            return (version.tenant_id == principal.tenant_id and version.source_id == source
+            return ((not media or version.modality is Modality.AUDIO)
+                    and version.tenant_id == principal.tenant_id and version.source_id == source
                     and entitled() and can_read(principal, collection, version) is True)
 
         try:
@@ -205,6 +206,19 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
             preview = query.resolve(evidence_id)
             if preview is None or not read_version(preview.citation.source):
                 return missing()
+            if preview.citation.source.modality is Modality.AUDIO:
+                from .audio_ingestion import MAX_AUDIO_PREVIEW_BYTES, pcm
+                try:
+                    pcm(preview.content, limit=MAX_AUDIO_PREVIEW_BYTES)
+                except ValueError:
+                    return send("503 Service Unavailable", {"error": "audio_unavailable"})
+                if media:
+                    start_response("200 OK", [("Content-Type", "audio/wav"), ("Cache-Control", "no-store"),
+                                               ("X-Content-Type-Options", "nosniff"),
+                                               ("Content-Length", str(len(preview.content)))])
+                    return [preview.content]
+                return send("200 OK", {**_citation_location(preview.citation),
+                                       "media_url": f"/v1/collections/{collection}/sources/{source}/citations/{evidence_id}/media"})
             return send("200 OK", {**_citation_location(preview.citation),
                                    "text": preview.content.decode("utf-8")})
         except RerankUnavailable:

@@ -47,7 +47,7 @@ _GITHUB = b"""<fieldset><legend>GitHub snapshot</legend>
 _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
             ("Content-Security-Policy", "default-src 'none'; script-src 'self'; "
-             "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'")]
+             "connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'")]
 
 
 def browser_flow(api, *, failures=False, snapshots=False):

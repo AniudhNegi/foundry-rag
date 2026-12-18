@@ -20,6 +20,7 @@ _ETAG = re.compile(r'"[A-Za-z0-9._-]{1,128}"')
 _RANGE = re.compile(r"bytes (\d{1,20})-(\d{1,20})/(\d{1,20})")
 _API = "2023-11-03"
 MAX_PREVIEW_BYTES = 65536
+MAX_AUDIO_PREVIEW_BYTES = 384044
 
 
 
@@ -83,8 +84,9 @@ class BlobSlice:
             raise ValueError("Azure Blob version ID is required")
         if not isinstance(self.etag, str) or not _ETAG.fullmatch(self.etag):
             raise ValueError("a strong Blob ETag is required")
+        limit = MAX_AUDIO_PREVIEW_BYTES if self.name.startswith("audio-previews/") else MAX_PREVIEW_BYTES
         if (type(self.offset) is not int or type(self.length) is not int
-                or self.offset < 0 or not 1 <= self.length <= MAX_PREVIEW_BYTES
+                or self.offset < 0 or not 1 <= self.length <= limit
                 or self.offset + self.length > 2 ** 63):
             raise ValueError("invalid Blob preview range")
 

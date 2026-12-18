@@ -3,14 +3,14 @@
 from dataclasses import dataclass
 
 from .answering import Answer, answer, preview
-from .azure_blob import MAX_PREVIEW_BYTES
-from .contracts import Chunk, Citation, SourceState, SourceVersion
+from .azure_blob import MAX_AUDIO_PREVIEW_BYTES, MAX_PREVIEW_BYTES
+from .contracts import Chunk, Citation, Modality, SourceState, SourceVersion
 from .publication import PublicationError
 from .retrieval import Scope
 
 
 def ingest_document(source, chunks, *, catalog, blob_writer, search_writer, embed,
-                    expected_revision, batch_size=8):
+                    expected_revision, batch_size=8, audio_preview=None):
     """Publish a staged source after the trusted caller has authorized the worker."""
     if not isinstance(source, SourceVersion) or source.state is not SourceState.STAGED:
         raise ValueError("ingestion requires a staged source")
@@ -26,13 +26,26 @@ def ingest_document(source, chunks, *, catalog, blob_writer, search_writer, embe
         if len(chunk.text) > 8192:
             raise ValueError("chunk is too large to embed")
         by_citation.setdefault(chunk.citation, []).append(chunk.text)
-    previews = {cite: "\n\n".join(text).encode("utf-8") for cite, text in by_citation.items()}
-    if any(len(data) > MAX_PREVIEW_BYTES for data in previews.values()):
-        raise ValueError("a derived preview exceeds the size limit")
+    is_audio = source.modality is Modality.AUDIO
+    if is_audio != callable(audio_preview):
+        raise ValueError("audio publication requires an exact playable clip builder")
+    previews = {}
+    total_audio_bytes = 0
+    limit = MAX_AUDIO_PREVIEW_BYTES if is_audio else MAX_PREVIEW_BYTES
+    for cite, text in by_citation.items():
+        data = audio_preview(cite) if is_audio else "\n\n".join(text).encode("utf-8")
+        if not isinstance(data, bytes) or not 1 <= len(data) <= limit:
+            raise ValueError("a derived preview exceeds the size limit")
+        if is_audio:
+            total_audio_bytes += len(data)
+            if total_audio_bytes > 32 * 1024 * 1024:
+                raise ValueError("audio previews exceed the per-source budget")
+        previews[cite] = data
     revision = catalog.stage(source, expected_revision)
     if revision is None:
         raise PublicationError("ingestion authorization or source revision changed")
-    targets = tuple(blob_writer.save(cite, data) for cite, data in previews.items())
+    store = blob_writer.save_audio if is_audio else blob_writer.save
+    targets = tuple(store(cite, data) for cite, data in previews.items())
     candidate = catalog.candidate(source, chunks, targets)
     return search_writer.publish(source, chunks, batch_size=batch_size, embed=embed,
                                  publication=candidate, expected_revision=revision)
