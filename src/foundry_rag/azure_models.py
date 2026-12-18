@@ -9,13 +9,17 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .answering import SYSTEM_RULE
 
+from .provider_retry import retry_after_seconds
+
 
 class FoundryError(RuntimeError):
     """A provider failure without request data, tokens, or response bodies."""
 
-    def __init__(self, message, *, status=None):
+    def __init__(self, message, *, status=None, retry_after=0, transient=False):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
+        self.transient = transient
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -34,10 +38,11 @@ def _post_json(url, body, token, timeout):
             raise FoundryError("Foundry response exceeds size limit")
         return json.loads(raw)
     except HTTPError as error:
+        retry_after = retry_after_seconds(error.headers)
         error.close()
-        raise FoundryError(f"Foundry returned HTTP {error.code}", status=error.code) from None
+        raise FoundryError(f"Foundry returned HTTP {error.code}", status=error.code, retry_after=retry_after) from None
     except (URLError, TimeoutError):
-        raise FoundryError("Foundry request could not complete") from None
+        raise FoundryError("Foundry request could not complete", transient=True) from None
     except (ValueError, RecursionError):
         raise FoundryError("Foundry returned invalid JSON") from None
 

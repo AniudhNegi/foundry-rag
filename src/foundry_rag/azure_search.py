@@ -7,6 +7,7 @@ import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
+from .provider_retry import retry_after_seconds
 from .azure_models import _NoRedirect
 from .contracts import Chunk, Citation
 from .retrieval import HybridResult, Scope, hybrid_retrieve, odata
@@ -22,12 +23,15 @@ _ENDPOINT = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,58}[a-z0-9])?\.search\.w
 _INDEX = re.compile(r"[a-z0-9][a-z0-9-]{1,126}[a-z0-9]")
 
 
+
 class SearchError(RuntimeError):
     """Redacted provider or response failure; never retry without the access filter."""
 
-    def __init__(self, message, *, status=None):
+    def __init__(self, message, *, status=None, retry_after=0, transient=False):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
+        self.transient = transient
 
 
 def _post_json(url, body, token, timeout):
@@ -41,10 +45,11 @@ def _post_json(url, body, token, timeout):
             raise SearchError("Search response exceeds size limit")
         return json.loads(data)
     except HTTPError as error:
+        retry_after = retry_after_seconds(error.headers)
         error.close()
-        raise SearchError(f"Search returned HTTP {error.code}", status=error.code) from None
+        raise SearchError(f"Search returned HTTP {error.code}", status=error.code, retry_after=retry_after) from None
     except (URLError, TimeoutError):
-        raise SearchError("Search request could not complete") from None
+        raise SearchError("Search request could not complete", transient=True) from None
     except (ValueError, RecursionError):
         raise SearchError("Search returned invalid JSON") from None
 

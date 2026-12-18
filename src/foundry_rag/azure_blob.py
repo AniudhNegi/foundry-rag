@@ -7,6 +7,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlencode
 from urllib.request import Request, build_opener
 
+from .provider_retry import retry_after_seconds
 from .answering import preview
 from .azure_models import _NoRedirect
 from .contracts import Citation
@@ -21,12 +22,15 @@ _API = "2023-11-03"
 MAX_PREVIEW_BYTES = 65536
 
 
+
 class BlobError(RuntimeError):
     """A redacted storage failure."""
 
-    def __init__(self, message, *, status=None):
+    def __init__(self, message, *, status=None, retry_after=0, transient=False):
         super().__init__(message)
         self.status = status
+        self.retry_after = retry_after
+        self.transient = transient
 
 
 def _headers(get_token):
@@ -47,10 +51,11 @@ def _get(url, headers, size):
         with build_opener(_NoRedirect()).open(request, timeout=15) as response:
             return response.status, response.headers, response.read(size + 1)
     except HTTPError as error:
+        retry_after = retry_after_seconds(error.headers)
         error.close()
-        raise BlobError(f"Blob read returned HTTP {error.code}", status=error.code) from None
+        raise BlobError(f"Blob read returned HTTP {error.code}", status=error.code, retry_after=retry_after) from None
     except (URLError, TimeoutError, OSError):
-        raise BlobError("Blob read could not complete") from None
+        raise BlobError("Blob read could not complete", transient=True) from None
 
 
 @dataclass(frozen=True)

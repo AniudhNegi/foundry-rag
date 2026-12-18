@@ -98,9 +98,11 @@ def publish_uploaded_pdf(job, entry, *, blobs, catalog_for, publish, checkpoints
     return "published"
 
 
-def private_pdf_processor(settings, blobs, access):
+def private_pdf_processor(settings, blobs, access, *, token_for=None):
     """Compose an optional worker path; caller must run inside the trusted network."""
     def token(resource):
+        if token_for is not None:
+            return token_for(resource)
         return container_apps_token_provider(settings, resource=resource)
 
     dims = int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536"))

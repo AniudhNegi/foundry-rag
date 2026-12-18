@@ -74,6 +74,10 @@ class CosmosSourceAccess:
         row = self._authorized(principal, collection, version.source_id)
         return row is not None and row["policy"] == version.access_policy_id
 
+    def source_binding(self, tenant, collection, source):
+        """Trusted background worker entry; not a caller authorization check."""
+        return self._binding(tenant, collection, source)
+
     def open_catalog(self, tenant, collection, source):
         if self._binding(tenant, collection, source) is None:
             return None

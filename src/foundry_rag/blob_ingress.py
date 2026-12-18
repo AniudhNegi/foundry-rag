@@ -213,3 +213,17 @@ class CosmosIngressStore:
         if not isinstance(result, dict):
             raise CatalogError("invalid ingestion record")
         return result
+
+    def lookup_job(self, partition, job_id):
+        if any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
+               for value in (partition, job_id)):
+            raise ValueError("invalid ingestion job reference")
+        url = f"{self.access.endpoint}/dbs/foundry-operations/colls/jobs/docs/{job_id}"
+        headers = cosmos_headers(self.access.get_token, partition, strong=True)
+        status, row = self.access.request("GET", url, headers, None)
+        if status == 404:
+            return None
+        if (status != 200 or not isinstance(row, dict) or row.get("sourceKey") != partition
+                or row.get("id") != job_id):
+            raise CatalogError("ingestion job unavailable")
+        return row

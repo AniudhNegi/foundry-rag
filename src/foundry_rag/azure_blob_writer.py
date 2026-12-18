@@ -8,6 +8,7 @@ from urllib.request import Request, build_opener
 from .azure_blob import MAX_PREVIEW_BYTES, BlobError, BlobSlice, _CONTAINER, _ENDPOINT, _get, _headers
 from .azure_models import _NoRedirect
 from .contracts import Citation, SourceState
+from .provider_retry import retry_after_seconds
 
 
 def _put(url, headers, data):
@@ -17,12 +18,13 @@ def _put(url, headers, data):
             return response.status, response.headers
     except HTTPError as error:
         status = error.code
+        retry_after = retry_after_seconds(error.headers)
         error.close()
         if status in (409, 412):
             return status, {}
-        raise BlobError(f"Blob write returned HTTP {status}", status=status) from None
+        raise BlobError(f"Blob write returned HTTP {status}", status=status, retry_after=retry_after) from None
     except (URLError, TimeoutError, OSError):
-        raise BlobError("Blob write could not complete") from None
+        raise BlobError("Blob write could not complete", transient=True) from None
 
 
 class AzureBlobWriter:
