@@ -159,8 +159,8 @@ def lexical(documents, scope, question, *, limit):
                  if score_ > 0)
 
 
-def query(documents, scope, question, trace_id):
-    """This lexical diagnostic uses no ground-truth labels or remote model."""
+def local_answer(documents, scope, question):
+    """Return the actual extractive answer and the exact context offered to it."""
     wanted = set(tokens(question))
     top = lexical(documents, scope, question, limit=8)
     # This conservative extractive control is diagnostic, not an answer-quality scorer.
@@ -177,7 +177,11 @@ def query(documents, scope, question, trace_id):
         return [] if not candidates else [{"quote": max(candidates)[2], "evidence_id": max(candidates)[3]}]
     result = answer(question, top, authorize=lambda: scope, choose_quotes=choose)
     ids = {c.evidence_id for c in result.claims}
-    return Outcome(top, tuple(picked), tuple(c for c in picked if c.key in ids))
+    return Outcome(top, tuple(picked), tuple(c for c in picked if c.key in ids)), result
+
+
+def query(documents, scope, question, trace_id):
+    return local_answer(documents, scope, question)[0]
 
 
 def main():
