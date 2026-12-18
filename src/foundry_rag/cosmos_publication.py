@@ -275,6 +275,17 @@ class CosmosPublicationCatalog:
         row["staged"] = None
         return self._write(row, revision) is not None
 
+    def clear_active_for_desired(self, source, epoch, expected_revision):
+        """An authorized empty source may atomically retire earlier searchable evidence."""
+        self._check_source(source)
+        row, revision = self._read()
+        if not row or revision != expected_revision or not self._permits(row, source, epoch):
+            return False
+        if row["active"] is None and row.get("staged") is None:
+            return True
+        row.update(active=None, staged=None)
+        return self._write(row, revision) is not None
+
     def revoke(self, expected_revision):
         """Trusted control-plane operation; atomically clear both active and staged data."""
         row, revision = self._read()

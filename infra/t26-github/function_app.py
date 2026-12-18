@@ -20,6 +20,10 @@ if os.environ.get('FOUNDRY_T26_GITHUB') == '1':
             raise RuntimeError('GitHub outbox dispatch not confirmed') from None
 
 
+if os.environ.get('FOUNDRY_T29_GIT_SYNC') == '1' and os.environ.get('FOUNDRY_T27_SNAPSHOTS') != '1':
+    raise ValueError('Incremental Git sync requires snapshot processing')
+
+
 if os.environ.get('FOUNDRY_T27_SNAPSHOTS') == '1':
     from contextlib import contextmanager
     from foundry_rag.blob_ingress import CosmosIngressStore
@@ -38,11 +42,15 @@ if os.environ.get('FOUNDRY_T27_SNAPSHOTS') == '1':
                                    connection='FoundryServiceBus', auto_complete_messages=True)
     def github_snapshot_push(msg: func.ServiceBusMessage):
         try:
-            with snapshot_services() as (workflow, _):
+            with snapshot_services() as (workflow, identity):
                 outbox = GitHubOutbox(CosmosIngressStore(workflow.access))
                 pin = workflow.accept_push(msg.get_body(), outbox)
                 if pin is not None:
-                    workflow.process(pin.key)
+                    if os.environ.get('FOUNDRY_T29_GIT_SYNC') == '1':
+                        from foundry_rag.git_incremental_runtime import GitSyncRuntime
+                        GitSyncRuntime(os.environ, workflow, identity).apply(pin)
+                    else:
+                        workflow.process(pin.key)
         except Exception:
             raise RuntimeError('GitHub snapshot push not confirmed') from None
 
@@ -50,6 +58,10 @@ if os.environ.get('FOUNDRY_T27_SNAPSHOTS') == '1':
     def github_snapshot_initial(tick: func.TimerRequest):
         try:
             with snapshot_services() as (workflow, identity):
+                if os.environ.get('FOUNDRY_T29_GIT_SYNC') == '1':
+                    from foundry_rag.git_incremental_runtime import GitSyncRuntime
+                    GitSyncRuntime(os.environ, workflow, identity).inventory()
+                    return
                 query = FailureQuery(workflow.access.endpoint, identity)
                 try:
                     candidates = query("SELECT TOP 2 c.id FROM c WHERE c.kind = 't27_snapshot' "
