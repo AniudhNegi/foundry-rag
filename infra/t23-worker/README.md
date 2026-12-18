@@ -23,3 +23,14 @@ not a production fan-out across page ranges. Infrastructure, managed identity
 permissions, Azure Service Bus delivery, deployed stage-level concurrency,
 and release acceptance are not verified by local tests. Keep this worker
 off by default and scope identity access to the existing approved resources.
+
+## Verified recovery
+
+[Manually approved Linux run](https://github.com/AniudhNegi/foundry-rag/actions/runs/50253702247)
+at `2e51619` exercised the official Service Bus emulator, Azure Functions Core
+Tools and Azurite together using generated data and synthetic provider fixtures.
+It proved original and duplicate queue delivery, one worker exit, a four-second
+provider hint, reuse of three saved ranges and one publication of 17 pages.
+The real workbook's 133-page crash/recovery test ran only on the Mac. No Azure
+deployment, credentials, private data, or production infrastructure was involved.
+This does not validate the cloud identity, network or multi-host topology.
