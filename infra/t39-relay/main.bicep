@@ -83,7 +83,6 @@ resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = if (deploy
   location: loc
   tags: tags
   properties: {
-    appLogsConfiguration: {destination: 'none'}
     infrastructureResourceGroup: '${name}-infra'
     workloadProfiles: [{name: 'Consumption', workloadProfileType: 'Consumption'}]
     vnetConfiguration: {
