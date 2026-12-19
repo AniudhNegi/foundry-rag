@@ -55,3 +55,29 @@ only the three pre-scanned archives and verified all 35 manifest and blob
 descriptors by byte count and digest on readback. The registry and its
 helper image were removed. This did not exercise Microsoft Entra, Blob, or
 ACR, and no image bytes left the Mac.
+
+## Repeatable hosted build, instead of a Mac-only handoff
+
+The read-only GitHub runtime check now builds and scans the images, then
+freezes the exact scanned bytes and their receipt on the same runner. The job
+does not retain them as public workflow artifacts. OCI root, archive, and
+scanner identities are checked independently rather than assumed identical.
+A failed scan or changed image prevents this handoff.
+
+For a future live workflow, the candidate transfer path is an authenticated
+Azure Relay Hybrid Connection. A scoped GitHub OIDC sender could stream to a
+one-shot, no-public-ingress publisher that opens its connection outward from
+inside the Azure VNet. Only that publisher would write to private ACR. Have
+the publisher check the exact approved run, all archive and image digests and
+size limits before allowing publication; then read back by digest.
+The relay hostname is publicly reachable but requires Entra authorization;
+the registry is private and there is no public artifact endpoint or public
+image. This is a candidate, not an approved transport. Confirm UK South
+availability, end-to-end sender/listener permissions, throughput and
+max volume, and cost/teardown in a separately scoped synthetic run. Do not
+replace the existing approved release digests silently with the output of a
+new build. No Azure Relay resource, GitHub environment or federated access
+was added for this checkpoint.
+
+References: [Azure Relay Entra authorization](https://learn.microsoft.com/en-us/azure/azure-relay/authenticate-application)
+and [Azure Relay protocol](https://learn.microsoft.com/en-us/azure/azure-relay/relay-hybrid-connections-protocol).

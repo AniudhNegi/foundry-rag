@@ -8,6 +8,7 @@ on:
       - infra/release/Dockerfile
       - scripts/build_t39_runtime.sh
       - scripts/scan_t39_runtime.sh
+      - scripts/freeze_t39_release.py
       - scripts/check_t39_reranker_image.py
       - scripts/package_t22.py
       - scripts/check_t22_image.py
@@ -42,4 +43,12 @@ jobs:
           echo "eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe  $scanner/grype.tar.gz" | sha256sum --check
           tar -xzf "$scanner/grype.tar.gz" -C "$scanner" grype
       - name: Scan the same local images without publishing
-        run: bash scripts/scan_t39_runtime.sh "${RUNNER_TEMP}/foundry-grype/grype"
+        run: |
+          set -o pipefail
+          bash scripts/scan_t39_runtime.sh "${RUNNER_TEMP}/foundry-grype/grype" \
+            | tee "${RUNNER_TEMP}/foundry-t39-scan.log"
+      - name: Freeze verified images on the runner without upload
+        run: |
+          umask 077
+          python3 scripts/freeze_t39_release.py "${RUNNER_TEMP}/foundry-frozen" \
+            "${RUNNER_TEMP}/foundry-t39-scan.log" "${GITHUB_SHA}"
