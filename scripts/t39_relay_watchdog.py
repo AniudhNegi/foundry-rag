@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+from time import sleep
 import re
 
 from t22_deadline import Run as BaseRun, utc
@@ -94,14 +95,21 @@ def main():
     azure = Arm()
     evidence_path = Path("relay-teardown-armed.json")
     if args.action == "arm":
+        start = utc(run.started)
+        remaining = start - clock()
+        if not timedelta(0) < remaining <= timedelta(minutes=15):
+            raise ValueError("Relay review missed the permitted preflight window")
+        while clock() < start - timedelta(seconds=115):
+            sleep(5)
         if azure.call("GET", managed_group_id(run), "2022-09-01") is not None:
             raise ValueError("managed infrastructure name already in use")
         result = arm(manifest, expected, azure, clock(), run_type=Run)
+        if clock() >= start:
+            raise ValueError("Relay arming missed the start; do not provision")
         evidence_path.write_text(json.dumps(result) + "\n")
         print(json.dumps(result), flush=True)
         return
 
-    from time import sleep
     from t22_watchdog import Unavailable
     result = json.loads(evidence_path.read_text())
     if result["manifest_sha256"] != fingerprint(manifest) or result["runner"] != os.environ["GITHUB_RUN_ID"]:

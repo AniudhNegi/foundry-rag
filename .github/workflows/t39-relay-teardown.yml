@@ -3,6 +3,12 @@ name: T39 Relay proof independent cleanup
 on:
   workflow_dispatch:
     inputs:
+      mode:
+        description: Dispatch via bot so the owner can review independently
+        required: true
+        type: choice
+        options: [dispatch, arm]
+        default: dispatch
       manifest:
         description: Reviewed synthetic Relay inventory and two-hour window
         required: true
@@ -15,11 +21,37 @@ on:
 permissions: {}
 
 jobs:
+  dispatch:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'dispatch' &&
+      vars.T39_RELAY_ARM_ENABLED == 'reviewed-synthetic-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start protected cleanup as the distinct GitHub bot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_MANIFEST: ${{ inputs.manifest }}
+          PROBE_SHA: ${{ inputs.fingerprint }}
+        shell: bash
+        run: |
+          [[ "$PROBE_SHA" =~ ^[0-9a-f]{64}$ && ${#PROBE_MANIFEST} -le 16000 ]]
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t39-relay-teardown.yml/dispatches \
+            -f ref=main -f 'inputs[mode]=arm' -f "inputs[manifest]=$PROBE_MANIFEST" -f "inputs[fingerprint]=$PROBE_SHA"
+
   teardown:
     if: >-
       github.repository == 'AniudhNegi/foundry-rag' &&
       github.ref == 'refs/heads/main' &&
       github.run_attempt == 1 &&
+      github.actor == 'github-actions[bot]' &&
+      inputs.mode == 'arm' &&
       vars.T39_RELAY_ARM_ENABLED == 'reviewed-synthetic-only'
     runs-on: ubuntu-latest
     timeout-minutes: 140
