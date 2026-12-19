@@ -87,5 +87,54 @@ resource zoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024
   }
 }
 
+var allowedRepositoriesCondition = '''
+(
+  @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringEqualsIgnoreCase 'foundry-api'
+  OR @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringEqualsIgnoreCase 'foundry-worker'
+  OR @Request[Microsoft.ContainerRegistry/registries/repositories:name] StringEqualsIgnoreCase 'foundry-reranker'
+)
+'''
+
+var repositoryRoles = [
+  {
+    suffix: 'writer'
+    definition: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '2a1e307c-b015-4ebd-883e-5b7698a07328')
+  }
+  {
+    suffix: 'reader'
+    definition: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', 'b93aa761-3e63-49ed-ac28-beffa264f7ac')
+  }
+]
+
+resource registryIdentities 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = [for permission in repositoryRoles: if (deployApproved) {
+  name: '${prefix}-${permission.suffix}'
+  location: locationName
+  tags: tags
+}]
+
+resource repositoryGrants 'Microsoft.Authorization/roleAssignments@2022-04-01' = [for (permission, i) in repositoryRoles: if (deployApproved) {
+  name: guid(registry.id, registryIdentities[i].id, permission.definition)
+  scope: registry
+  properties: {
+    principalId: registryIdentities[i]!.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: permission.definition
+    conditionVersion: '2.0'
+    condition: allowedRepositoriesCondition
+  }
+}]
+
 output registryId string = deployApproved ? registry.id : ''
-output resourceIds array = deployApproved ? [registry.id, endpoint.id, zone.id, link.id, zoneGroup.id] : []
+output publisherIdentityId string = deployApproved ? registryIdentities[0].id : ''
+output readerIdentityId string = deployApproved ? registryIdentities[1].id : ''
+output resourceIds array = deployApproved ? [
+  registry.id
+  endpoint.id
+  zone.id
+  link.id
+  zoneGroup.id
+  registryIdentities[0].id
+  registryIdentities[1].id
+  repositoryGrants[0].id
+  repositoryGrants[1].id
+] : []
