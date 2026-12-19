@@ -50,6 +50,7 @@ jobs:
       group: t39-synthetic-relay-sender
       cancel-in-progress: false
     env:
+      RELAY_SEND_MODE: ${{ vars.T39_RELAY_SEND_MODE || 'send' }}
       RELAY_PROBE_ADDRESS: ${{ vars.T39_RELAY_PROBE_ADDRESS }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
@@ -78,5 +79,6 @@ jobs:
         working-directory: tools/t39-relay-probe
         shell: bash
         run: |
+          case "$RELAY_SEND_MODE" in send|send-bulk) ;; *) exit 2 ;; esac
           dotnet restore RelayProbe.csproj --locked-mode
-          dotnet run --project RelayProbe.csproj --no-restore -- send "$RELAY_PROBE_ADDRESS"
+          dotnet run --project RelayProbe.csproj --no-restore -- "$RELAY_SEND_MODE" "$RELAY_PROBE_ADDRESS"

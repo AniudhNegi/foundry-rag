@@ -2,6 +2,9 @@ targetScope = 'resourceGroup'
 
 @description('Keep false until a scoped independent teardown run has been verified.')
 param deployApproved bool = false
+
+@description('Enable one fixed-volume dummy-only transfer instead of the tiny probe.')
+param bulkTransfer bool = false
 @minLength(8)
 @maxLength(16)
 param suffix string
@@ -104,7 +107,8 @@ for f in Program.cs RelayProbe.csproj packages.lock.json; do
 done
 printf '%s  %s\n' "$PROGRAM_SHA" Program.cs "$PROJECT_SHA" RelayProbe.csproj "$LOCK_SHA" packages.lock.json | sha256sum --check --strict
 dotnet restore RelayProbe.csproj --locked-mode
-dotnet run --project RelayProbe.csproj --no-restore -- listen "$RELAY_ADDRESS" "$RELAY_LISTENER_ID"
+case "$PROBE_MODE" in listen|listen-bulk) ;; *) exit 2 ;; esac
+dotnet run --project RelayProbe.csproj --no-restore -- "$PROBE_MODE" "$RELAY_ADDRESS" "$RELAY_LISTENER_ID"
 '''
 
 resource job 'Microsoft.App/jobs@2024-03-01' = if (deployApproved) {
@@ -132,6 +136,7 @@ resource job 'Microsoft.App/jobs@2024-03-01' = if (deployApproved) {
         args: [listenerBoot]
         env: [
           {name: 'PROBE_COMMIT', value: sourceCommit}
+          {name: 'PROBE_MODE', value: bulkTransfer ? 'listen-bulk' : 'listen'}
           {name: 'PROGRAM_SHA', value: programSha}
           {name: 'PROJECT_SHA', value: projectSha}
           {name: 'LOCK_SHA', value: lockSha}
