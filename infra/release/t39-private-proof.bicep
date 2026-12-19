@@ -56,12 +56,10 @@ module privateAcr 't39-private-acr.bicep' = if (deployApproved) {
   dependsOn: [vnet]
 }
 
-resource writer 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
-  name: '${name}-writer'
-}
-resource reader 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = {
-  name: '${name}-reader'
-}
+// ARM resource names must be calculable before deployment. Role GUIDs use
+// this deterministic ID; deploy-time identity properties come from the module.
+var writerId = resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', '${name}-writer')
+var readerId = resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', '${name}-reader')
 
 resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = if (deployApproved) {
   name: name
@@ -98,14 +96,13 @@ resource sender 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deplo
 }
 
 resource listener 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployApproved) {
-  name: guid(connection.id, writer.id, 'relay-listen')
+  name: guid(connection.id, writerId, 'relay-listen')
   scope: connection
   properties: {
-    principalId: writer.properties.principalId
+    principalId: privateAcr!.outputs.publisherIdentity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '26e0b698-aa6d-4085-9386-aadae190014d')
   }
-  dependsOn: [privateAcr]
 }
 
 var relayBoot = '''
@@ -167,7 +164,6 @@ var commonEnv = [
   { name: 'ORAS_SHA', value: orasTarSha }
 ]
 
-var identities = [writer.id, reader.id]
 var modes = ['publish', 'readback']
 
 resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (deployApproved) {
@@ -176,7 +172,7 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
   tags: tags
   identity: {
     type: 'UserAssigned'
-    userAssignedIdentities: { '${identities[i]}': {} }
+    userAssignedIdentities: { '${i == 0 ? writerId : readerId}': {} }
   }
   properties: {
     environmentId: environment.id
@@ -197,7 +193,7 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
           args: [acrBoot]
           env: concat(commonEnv, [
             { name: 'MODE', value: mode }
-            { name: 'CLIENT_ID', value: i == 0 ? writer.properties.clientId : reader.properties.clientId }
+            { name: 'CLIENT_ID', value: i == 0 ? privateAcr!.outputs.publisherIdentity.clientId : privateAcr!.outputs.readbackIdentity.clientId }
           ])
           volumeMounts: i == 0 ? [{ volumeName: 'handoff', mountPath: '/handoff' }] : []
           resources: { cpu: json('1.0'), memory: '2Gi' }
@@ -209,7 +205,7 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
         args: [relayBoot]
         env: [
           { name: 'SOURCE', value: sourceCommit }
-          { name: 'CLIENT_ID', value: writer.properties.clientId }
+          { name: 'CLIENT_ID', value: privateAcr!.outputs.publisherIdentity.clientId }
           { name: 'PROGRAM_SHA', value: fileHashes.program }
           { name: 'PROJECT_SHA', value: fileHashes.project }
           { name: 'LOCK_SHA', value: fileHashes.lock }
@@ -222,7 +218,7 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
       }] : [])
     }
   }
-  dependsOn: [privateAcr, listener]
+  dependsOn: [listener]
 }]
 
 output resourceIds array = deployApproved ? concat(privateAcr!.outputs.resourceIds, [

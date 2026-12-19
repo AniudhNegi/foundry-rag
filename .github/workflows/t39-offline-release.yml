@@ -42,3 +42,9 @@ jobs:
           dotnet run --no-build -- self-test-release
           dotnet run --no-build -- self-test
           dotnet run --no-build -- self-test-bulk
+      - name: Verify Azure job identity dependencies from compiled Bicep
+        run: |
+          set -o pipefail
+          az bicep install --version v0.50.24
+          az bicep build --file infra/release/t39-private-proof.bicep --stdout \
+            | python scripts/check_t39_arm_identity.py

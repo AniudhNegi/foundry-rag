@@ -125,6 +125,17 @@ resource repositoryGrants 'Microsoft.Authorization/roleAssignments@2022-04-01' =
 }]
 
 output registryId string = deployApproved ? registry.id : ''
+// Return the deploy-time identities after this nested deployment completes.
+output publisherIdentity object = deployApproved ? {
+  id: registryIdentities[0].id
+  clientId: registryIdentities[0]!.properties.clientId
+  principalId: registryIdentities[0]!.properties.principalId
+} : {}
+output readbackIdentity object = deployApproved ? {
+  id: registryIdentities[1].id
+  clientId: registryIdentities[1]!.properties.clientId
+  principalId: registryIdentities[1]!.properties.principalId
+} : {}
 output publisherIdentityId string = deployApproved ? registryIdentities[0].id : ''
 output readerIdentityId string = deployApproved ? registryIdentities[1].id : ''
 output resourceIds array = deployApproved ? [
