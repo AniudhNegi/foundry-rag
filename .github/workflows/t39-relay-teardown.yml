@@ -1,0 +1,49 @@
+name: T39 Relay proof independent cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: Reviewed synthetic Relay inventory and two-hour window
+        required: true
+        type: string
+      fingerprint:
+        description: SHA-256 of the canonical reviewed manifest
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  teardown:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      vars.T39_RELAY_ARM_ENABLED == 'reviewed-synthetic-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    environment: t39-relay-teardown
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: t39-relay-proof-exact-teardown
+      cancel-in-progress: false
+    env:
+      T39_RELAY_ARM_ENABLED: ${{ vars.T39_RELAY_ARM_ENABLED }}
+      T39_RELAY_TEARDOWN_CLIENT_ID: ${{ vars.T39_RELAY_TEARDOWN_CLIENT_ID }}
+      T39_RELAY_TEARDOWN_TENANT_ID: ${{ vars.T39_RELAY_TEARDOWN_TENANT_ID }}
+      T39_RELAY_MANIFEST: ${{ inputs.manifest }}
+      T39_RELAY_MANIFEST_SHA256: ${{ inputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify untouched scope and the time limit before arming
+        run: python scripts/t39_relay_watchdog.py arm
+      - name: Wait then remove only the reviewed stack and check absence
+        run: python scripts/t39_relay_watchdog.py watch
