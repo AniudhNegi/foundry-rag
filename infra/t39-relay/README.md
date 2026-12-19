@@ -16,6 +16,14 @@ verifies the expected hashes before building with locked dependencies.
 Use a digest-pinned SDK image. No live authentication has been verified.
 
 Before provisioning, verify project spend and exact reviewed resource IDs.
+Use only the isolated resource group named for this run, with the
+fdrt39r-<run>-proof form, never the existing Foundry group. Add the isolated
+group and its exact Container Apps managed-infrastructure group to the
+cumulative Foundry cost query without changing any billing setting.
+The cleanup identity holds deletion rights only inside the isolated group.
+Verify a separate read-only check of the generated infrastructure group
+can run independently before provisioning. If its scope is not verifiable,
+leave the workload off.
 Arm an independent protected GitHub cleanup run first and verify its scope,
 permissions, digest and deadline. The watcher refuses unreviewed resources
 and only verifies success when both the reviewed stack and the generated

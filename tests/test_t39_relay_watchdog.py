@@ -38,7 +38,7 @@ class RelayWatchdogTest(unittest.TestCase):
 
     def test_rejects_other_resources_even_with_matching_hash(self):
         bad = copy.deepcopy(self.manifest)
-        bad["resources"][0]["id"] = bad["resources"][0]["id"].replace("fdrt39r-synthetic01", "an-existing-relay")
+        bad["resources"][0]["id"] = bad["resources"][0]["id"].rsplit("/", 1)[0] + "/an-existing-relay"
         with self.assertRaisesRegex(ValueError, "proof resources"):
             check_inventory(bad, fingerprint(bad))
 
@@ -49,6 +49,14 @@ class RelayWatchdogTest(unittest.TestCase):
             check_inventory(bad, fingerprint(bad))
         with self.assertRaisesRegex(ValueError, "hash"):
             check_inventory(self.manifest, "0" * 64)
+
+    def test_rejects_existing_foundry_group(self):
+        bad = copy.deepcopy(self.manifest)
+        bad["run"]["resource_group"] = "rag_foundry_test"
+        for row in bad["resources"]:
+            row["id"] = row["id"].replace(self.run.resource_group, "rag_foundry_test")
+        with self.assertRaisesRegex(ValueError, "run scope"):
+            check_inventory(bad, fingerprint(bad))
 
     def test_rejects_longer_window(self):
         start = datetime.fromisoformat(self.run.started)

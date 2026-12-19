@@ -21,7 +21,8 @@ class Run(BaseRun):
             raise ValueError("over the approved Relay window")
         base = super().new(run_id, started, watch_id, watch_at,
                            cleanup_after=cleanup_after, expire_after=expire_after)
-        return replace(base, stack="fdrt39r-" + run_id)
+        name = "fdrt39r-" + run_id
+        return replace(base, stack=name, resource_group=name + "-proof")
 
     def verify_stack(self, stack):
         prefix = f"/subscriptions/{self.subscription}/resourceGroups/{self.resource_group}"
