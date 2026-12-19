@@ -2,10 +2,12 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from freeze_t39_release import DIGEST, ROLES, inspect_oci, inspect_oci_readback
@@ -100,11 +102,15 @@ def _registry(host):
 
 
 def _oras(config, *args):
+    deadline = os.environ.get("T39_REGISTRY_DEADLINE")
+    timeout = 300 if deadline is None else min(300, int(deadline) - time.time())
+    if timeout <= 0:
+        raise ValueError("registry proof window expired")
     subprocess.run(
         ["oras", "copy",
          "--to-registry-config" if args[0] == "--from-oci-layout" else "--from-registry-config",
          str(config), *args],
-        check=True, timeout=300, stdin=subprocess.DEVNULL, stdout=sys.stderr,
+        check=True, timeout=timeout, stdin=subprocess.DEVNULL, stdout=sys.stderr,
     )
 
 

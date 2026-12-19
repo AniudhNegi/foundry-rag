@@ -2,8 +2,11 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import subprocess
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -85,3 +88,35 @@ class RegistryHandoffTests(unittest.TestCase):
             self.assertIn("--to-registry-config", run.call_args.args[0])
             transfer._oras("reader.json", "--to-oci-layout", "from", "to")
             self.assertIn("--from-registry-config", run.call_args.args[0])
+
+    def test_registry_deadline_prevents_copy(self):
+        with patch.dict("os.environ", {"T39_REGISTRY_DEADLINE": "100"}):
+            with patch.object(transfer.time, "time", return_value=100):
+                with patch.object(transfer.subprocess, "run") as run:
+                    with self.assertRaisesRegex(ValueError, "expired"):
+                        transfer._oras("writer.json", "--from-oci-layout", "from", "to")
+                    run.assert_not_called()
+
+    def test_job_rejects_unapproved_scope_and_receipt_before_azure_login(self):
+        raw = json.dumps(self.obj).encode()
+        receipt = self.path / "receipt.json"
+        receipt.write_bytes(raw)
+        pin = "sha256:" + hashlib.sha256(raw).hexdigest()
+        az = self.path / "az"
+        calls = self.path / "azure-called"
+        az.write_text("#!/bin/sh\ntouch " + str(calls) + "\nexit 98\n")
+        az.chmod(0o755)
+        script = Path(__file__).resolve().parents[1] / "scripts/t39_registry_job.sh"
+        args = ["bash", str(script), "readback", "0" * 8 + "-0000-0000-0000-" + "0" * 12,
+                "fdrt39p12345678", str(int(time.time()) + 60), str(receipt), pin]
+        env = dict(os.environ, PATH=str(self.path) + ":" + os.environ["PATH"])
+        for approval, index, value in (
+            ("no", None, None), ("yes", 4, "otherregistry"), ("yes", 5, "1000000000"),
+            ("yes", 7, "sha256:" + "1" * 64),
+        ):
+            cmd = args.copy()
+            if index is not None:
+                cmd[index] = value
+            result = subprocess.run(cmd, capture_output=True, env=dict(env, T39_PRIVATE_REGISTRY_APPROVED=approval))
+            self.assertNotEqual(result.returncode, 0)
+            self.assertFalse(calls.exists())
