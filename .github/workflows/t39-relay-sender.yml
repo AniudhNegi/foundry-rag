@@ -63,7 +63,8 @@ jobs:
         shell: bash
         run: |
           [[ "$RELAY_PROBE_ADDRESS" =~ ^sb://fdrt39r-[a-z0-9]{8,12}\.servicebus\.windows\.net/synthetic$ ]]
-          code=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+          # Force Content-Length: 0 so Relay reaches the authentication check.
+          code=$(curl --silent --show-error --data '' --output /dev/null --write-out '%{http_code}' \
             --max-time 20 --request POST "https://${RELAY_PROBE_ADDRESS#sb://}")
           [[ "$code" = 401 || "$code" = 403 ]]
           echo "Relay rejected an unauthenticated request"
