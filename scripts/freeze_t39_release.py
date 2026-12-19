@@ -1,5 +1,6 @@
 """Freeze verified release images on a runner; no network or upload."""
 
+from contextlib import contextmanager
 import hashlib
 import json
 import re
@@ -14,10 +15,54 @@ MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 INDEX = "application/vnd.oci.image.index.v1+json"
 
 
-def inspect_oci(archive, scanned):
+def _check_root(root, scanned, open_blob):
     configs = set()
-    visited = set()
-    with tarfile.open(archive, "r:") as saved:
+    visited = {}
+
+    def visit(descriptor):
+        digest, size, media = (descriptor[key] for key in ("digest", "size", "mediaType"))
+        if not DIGEST.fullmatch(digest) or type(size) is not int or size <= 0:
+            raise ValueError("invalid OCI descriptor")
+        if digest in visited:
+            if visited[digest] != (size, media):
+                raise ValueError("conflicting OCI descriptor")
+            return
+        visited[digest] = (size, media)
+        if len(visited) > 128:
+            raise ValueError("unexpectedly large descriptor graph")
+        with open_blob(digest, size) as f:
+            if "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() != digest:
+                raise ValueError("OCI descriptor digest mismatch")
+            if media not in (MANIFEST, INDEX):
+                return
+            if size > 1024 * 1024:
+                raise ValueError("OCI manifest too large")
+            f.seek(0)
+            obj = json.load(f)
+        if media == INDEX:
+            for child in obj["manifests"]:
+                visit(child)
+        else:
+            config = obj["config"]
+            visit(config)
+            if config["size"] > 1024 * 1024:
+                raise ValueError("OCI image config too large")
+            with open_blob(config["digest"], config["size"]) as cfg:
+                details = json.load(cfg)
+            if (details.get("os"), details.get("architecture")) == ("linux", "amd64"):
+                configs.add(config["digest"])
+            for layer in obj["layers"]:
+                visit(layer)
+
+    if root["mediaType"] not in (MANIFEST, INDEX):
+        raise ValueError("wrong OCI root type")
+    visit(root)
+    if len(configs) != 1 or scanned not in configs | {root["digest"]}:
+        raise ValueError("OCI image does not match the scanned linux/amd64 identity")
+
+
+def inspect_oci(archive, scanned):
+    with tarfile.open(archive, "r") as saved:
         names = saved.getnames()
         if len(names) != len(set(names)):
             raise ValueError("duplicate archive entries")
@@ -27,47 +72,15 @@ def inspect_oci(archive, scanned):
         index = json.load(saved.extractfile(top))
         root, = index["manifests"]
 
-        def visit(descriptor):
-            digest = descriptor["digest"]
-            size = descriptor["size"]
-            media = descriptor["mediaType"]
-            if not DIGEST.fullmatch(digest) or type(size) is not int or size <= 0:
-                raise ValueError("invalid OCI descriptor")
+        @contextmanager
+        def open_blob(digest, size):
             member = saved.getmember("blobs/" + digest.replace(":", "/"))
             if not member.isreg() or member.size != size:
                 raise ValueError("OCI descriptor size mismatch")
-            if digest in visited:
-                return
-            visited.add(digest)
-            if len(visited) > 128:
-                raise ValueError("unexpectedly large descriptor graph")
             with saved.extractfile(member) as f:
-                if "sha256:" + hashlib.file_digest(f, "sha256").hexdigest() != digest:
-                    raise ValueError("OCI descriptor digest mismatch")
-                if media not in (MANIFEST, INDEX):
-                    return
-                if size > 1024 * 1024:
-                    raise ValueError("OCI manifest too large")
-                f.seek(0)
-                obj = json.load(f)
-                if media == INDEX:
-                    for child in obj["manifests"]:
-                        visit(child)
-                else:
-                    config = obj["config"]
-                    visit(config)
-                    with saved.extractfile("blobs/" + config["digest"].replace(":", "/")) as cfg:
-                        details = json.load(cfg)
-                    if (details.get("os"), details.get("architecture")) == ("linux", "amd64"):
-                        configs.add(config["digest"])
-                    for layer in obj["layers"]:
-                        visit(layer)
+                yield f
 
-        if root["mediaType"] not in (MANIFEST, INDEX):
-            raise ValueError("wrong OCI root type")
-        visit(root)
-        if len(configs) != 1 or scanned not in configs | {root["digest"]}:
-            raise ValueError("OCI image does not match the scanned linux/amd64 identity")
+        _check_root(root, scanned, open_blob)
     with archive.open("rb") as f:
         return {
             "archive_digest": "sha256:" + hashlib.file_digest(f, "sha256").hexdigest(),
@@ -75,6 +88,36 @@ def inspect_oci(archive, scanned):
             "scan_identity": scanned,
             "size": archive.stat().st_size,
         }
+
+
+def inspect_oci_readback(layout, *, expected_digest, scanned, tag="proof"):
+    """Verify a freshly pulled ORAS layout using the independent release pins."""
+    if not DIGEST.fullmatch(expected_digest):
+        raise ValueError("invalid release pin")
+    blobs = layout / "blobs"
+    store = blobs / "sha256"
+    top = layout / "index.json"
+    if any(p.is_symlink() for p in (layout, blobs, store, top)):
+        raise ValueError("symbolic link in OCI readback")
+    if not top.is_file() or top.stat().st_size > 1024 * 1024:
+        raise ValueError("invalid OCI readback index")
+    with top.open("rb") as f:
+        index = json.load(f)
+    chosen = [d for d in index["manifests"]
+              if d.get("annotations", {}).get("org.opencontainers.image.ref.name") == tag]
+    if len(chosen) != 1 or chosen[0]["digest"] != expected_digest:
+        raise ValueError("readback root does not match the release pin")
+
+    @contextmanager
+    def open_blob(digest, size):
+        candidate = store / digest.removeprefix("sha256:")
+        if candidate.is_symlink() or not candidate.is_file() or candidate.stat().st_size != size:
+            raise ValueError("OCI readback descriptor size mismatch or unsafe file")
+        with candidate.open("rb") as f:
+            yield f
+
+    _check_root(chosen[0], scanned, open_blob)
+    return expected_digest
 
 
 def read_scanned(log):

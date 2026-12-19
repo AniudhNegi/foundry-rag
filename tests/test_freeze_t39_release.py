@@ -59,3 +59,42 @@ class HostedBundleTests(unittest.TestCase):
             root, _ = self.fixture(path, bad_layer=True)
             with self.assertRaisesRegex(ValueError, "digest mismatch"):
                 freeze.inspect_oci(path, root)
+
+    def test_oras_readback_checks_tagged_root_and_all_blobs(self):
+        with TemporaryDirectory() as d:
+            dest = Path(d)
+            root, _ = self.fixture(dest / "release.tar")
+            layout = dest / "pulled"
+            layout.mkdir()
+            with tarfile.open(dest / "release.tar") as fixture:
+                for entry in fixture.getmembers():
+                    content = layout / entry.name
+                    content.parent.mkdir(parents=True, exist_ok=True)
+                    content.write_bytes(fixture.extractfile(entry).read())
+            index_path = layout / "index.json"
+            index = json.loads(index_path.read_text())
+            chosen, = index["manifests"]
+            index["manifests"] = [dict(chosen), dict(chosen, annotations={
+                "org.opencontainers.image.ref.name": "proof",
+            })]
+            index_path.write_text(json.dumps(index))
+            self.assertEqual(freeze.inspect_oci_readback(
+                layout, expected_digest=root, scanned=root), root)
+            with self.assertRaisesRegex(ValueError, "release pin"):
+                freeze.inspect_oci_readback(layout, expected_digest="sha256:" + "0" * 64, scanned=root)
+            index["manifests"].append(index["manifests"][-1])
+            index_path.write_text(json.dumps(index))
+            with self.assertRaisesRegex(ValueError, "release pin"):
+                freeze.inspect_oci_readback(layout, expected_digest=root, scanned=root)
+            index["manifests"].pop()
+            index_path.write_text(json.dumps(index))
+            blob_dir = layout / "blobs" / "sha256"
+            descriptor, = json.loads((blob_dir / root.split(":")[1]).read_bytes())["layers"]
+            layer = blob_dir / descriptor["digest"].split(":")[1]
+            layer.write_bytes(b"x" * descriptor["size"])
+            with self.assertRaisesRegex(ValueError, "digest mismatch"):
+                freeze.inspect_oci_readback(layout, expected_digest=root, scanned=root)
+            layer.unlink()
+            layer.symlink_to(dest / "release.tar")
+            with self.assertRaisesRegex(ValueError, "unsafe file"):
+                freeze.inspect_oci_readback(layout, expected_digest=root, scanned=root)
