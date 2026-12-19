@@ -1,0 +1,81 @@
+name: T39 synthetic Relay sender
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Select dispatch; the bot alone can run the protected sender
+        type: choice
+        options: [dispatch, sender]
+        required: true
+        default: dispatch
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'dispatch' &&
+      vars.T39_RELAY_SEND_ENABLED == 'reviewed-synthetic-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the separate protected bot-run sender
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t39-relay-sender.yml/dispatches
+          -f ref=main -f 'inputs[mode]=sender'
+
+  sender:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'sender' &&
+      vars.T39_RELAY_SEND_ENABLED == 'reviewed-synthetic-only'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    environment: t39-relay-sender
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: t39-synthetic-relay-sender
+      cancel-in-progress: false
+    env:
+      RELAY_PROBE_ADDRESS: ${{ vars.T39_RELAY_PROBE_ADDRESS }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+      - name: Check that a request with no credential is rejected
+        shell: bash
+        run: |
+          [[ "$RELAY_PROBE_ADDRESS" =~ ^sb://fdrt39r-[a-z0-9]{8,12}\.servicebus\.windows\.net/synthetic$ ]]
+          code=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --max-time 20 --request POST "https://${RELAY_PROBE_ADDRESS#sb://}")
+          [[ "$code" = 401 || "$code" = 403 ]]
+          echo "Relay rejected an unauthenticated request"
+      - name: Sign in as the scoped test sender without a client secret
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ vars.T39_RELAY_SENDER_CLIENT_ID }}
+          tenant-id: ${{ vars.T39_RELAY_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Send the fixed dummy bytes and verify their digest acknowledgment
+        working-directory: tools/t39-relay-probe
+        shell: bash
+        run: |
+          dotnet restore RelayProbe.csproj --locked-mode
+          dotnet run --project RelayProbe.csproj --no-restore -- send "$RELAY_PROBE_ADDRESS"
