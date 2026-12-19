@@ -1,0 +1,81 @@
+name: T39 private registry proof independent cleanup
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Dispatch via bot so the owner can review independently
+        required: true
+        type: choice
+        options: [dispatch, arm]
+        default: dispatch
+      manifest:
+        description: Reviewed private registry and Relay inventory and two-hour window
+        required: true
+        type: string
+      fingerprint:
+        description: SHA-256 of the canonical reviewed manifest
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'dispatch' &&
+      vars.T39_PRIVATE_ARM_ENABLED == 'reviewed-private-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start protected cleanup as the distinct GitHub bot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROBE_MANIFEST: ${{ inputs.manifest }}
+          PROBE_SHA: ${{ inputs.fingerprint }}
+        shell: bash
+        run: |
+          [[ "$PROBE_SHA" =~ ^[0-9a-f]{64}$ && ${#PROBE_MANIFEST} -le 16000 ]]
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t39-private-teardown.yml/dispatches \
+            -f ref=main -f 'inputs[mode]=arm' -f "inputs[manifest]=$PROBE_MANIFEST" -f "inputs[fingerprint]=$PROBE_SHA"
+
+  teardown:
+    if: >-
+      github.repository == 'AniudhNegi/foundry-rag' &&
+      github.ref == 'refs/heads/main' &&
+      github.run_attempt == 1 &&
+      github.actor == 'github-actions[bot]' &&
+      inputs.mode == 'arm' &&
+      vars.T39_PRIVATE_ARM_ENABLED == 'reviewed-private-proof'
+    runs-on: ubuntu-latest
+    timeout-minutes: 140
+    environment: t39-private-teardown
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: t39-private-proof-exact-teardown
+      cancel-in-progress: false
+    env:
+      T39_RELAY_ARM_ENABLED: ${{ vars.T39_PRIVATE_ARM_ENABLED }}
+      T39_RELAY_TEARDOWN_CLIENT_ID: ${{ vars.T39_PRIVATE_TEARDOWN_CLIENT_ID }}
+      T39_RELAY_TEARDOWN_TENANT_ID: ${{ vars.T39_PRIVATE_TENANT_ID }}
+      T39_RELAY_MANIFEST: ${{ inputs.manifest }}
+      T39_RELAY_MANIFEST_SHA256: ${{ inputs.fingerprint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify untouched scope and the time limit before arming
+        run: python scripts/t39_private_watchdog.py arm
+      - name: Wait then remove only the reviewed stack and check absence
+        run: python scripts/t39_private_watchdog.py watch

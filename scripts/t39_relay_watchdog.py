@@ -84,15 +84,13 @@ def clock():
     return datetime.now(timezone.utc)
 
 
-def main():
+def run_watchdog(inventory=check_inventory, run_type=Run, preflight=timedelta(minutes=2)):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("arm", "watch"))
     args = parser.parse_args()
-    if os.environ.get("T39_RELAY_ARM_ENABLED") != "reviewed-synthetic-only":
-        raise ValueError("Relay teardown is disabled")
     manifest = json.loads(os.environ["T39_RELAY_MANIFEST"])
     expected = os.environ["T39_RELAY_MANIFEST_SHA256"]
-    run = check_inventory(manifest, expected)
+    run = inventory(manifest, expected)
     azure = Arm()
     evidence_path = Path("relay-teardown-armed.json")
     if args.action == "arm":
@@ -100,11 +98,11 @@ def main():
         remaining = start - clock()
         if not timedelta(0) < remaining <= timedelta(minutes=15):
             raise ValueError("Relay review missed the permitted preflight window")
-        while clock() < start - timedelta(seconds=115):
+        while clock() < start - preflight + timedelta(seconds=5):
             sleep(5)
         if azure.call("GET", managed_group_id(run), "2022-09-01") is not None:
             raise ValueError("managed infrastructure name already in use")
-        result = arm(manifest, expected, azure, clock(), run_type=Run)
+        result = arm(manifest, expected, azure, clock(), run_type=run_type, preflight=preflight)
         if clock() >= start:
             raise ValueError("Relay arming missed the start; do not provision")
         evidence_path.write_text(json.dumps(result) + "\n")
@@ -118,7 +116,7 @@ def main():
     while True:
         now = clock()
         try:
-            state = tick(manifest, azure, now, run_type=Run)
+            state = tick(manifest, azure, now, run_type=run_type)
             if state == "verified-absent":
                 if azure.call("GET", managed_group_id(run), "2022-09-01") is None:
                     print(json.dumps({"phase": "verified-absent", "at": now.isoformat()}), flush=True)
@@ -133,4 +131,6 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if os.environ.get("T39_RELAY_ARM_ENABLED") != "reviewed-synthetic-only":
+        raise ValueError("Relay teardown is disabled")
+    run_watchdog()

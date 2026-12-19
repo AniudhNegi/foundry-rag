@@ -120,9 +120,10 @@ def verify_permissions(run, rows, azure):
             raise ValueError("cleanup identity lacks a required read or delete action")
 
 
-def arm(manifest, expected_hash, azure, now, *, run_type=Run):
+def arm(manifest, expected_hash, azure, now, *, run_type=Run, preflight=timedelta(minutes=2)):
     run = validate(manifest, expected_hash, run_type=run_type)
-    if not utc(now) < utc(run.started) <= utc(now) + timedelta(minutes=2):
+    if (not timedelta(0) < preflight <= timedelta(minutes=5)
+            or not utc(now) < utc(run.started) <= utc(now) + preflight):
         raise ValueError("arm before the run clock starts")
     if azure.call("GET", stack_id(run), "2024-03-01") is not None:
         raise ValueError("run stack already exists")

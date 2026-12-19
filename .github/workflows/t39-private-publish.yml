@@ -1,0 +1,138 @@
+name: T39 protected private release proof
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [dispatch, sender]
+        default: dispatch
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'dispatch' &&
+      vars.T39_PRIVATE_PUBLISH_ENABLED == 'reviewed-private-proof' &&
+      github.sha == vars.T39_PRIVATE_PUBLISH_SOURCE_SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+    steps:
+      - name: Start the bot-run against the same reviewed main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tip=$(gh api repos/AniudhNegi/foundry-rag/git/ref/heads/main --jq .object.sha)
+          [[ "$tip" = "$GITHUB_SHA" ]]
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t39-private-publish.yml/dispatches \
+            -f ref=main -f 'inputs[mode]=sender'
+
+  sender:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'sender' &&
+      vars.T39_PRIVATE_PUBLISH_ENABLED == 'reviewed-private-proof' &&
+      github.sha == vars.T39_PRIVATE_PUBLISH_SOURCE_SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment: t39-private-publish
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    concurrency:
+      group: t39-protected-private-proof
+      cancel-in-progress: false
+    env:
+      RELAY_ADDRESS: ${{ vars.T39_PRIVATE_RELAY_ADDRESS }}
+      SEND_EPOCH: ${{ vars.T39_PRIVATE_SEND_EPOCH }}
+      EXPIRES_EPOCH: ${{ vars.T39_PRIVATE_EXPIRES_EPOCH }}
+      APPROVAL_ENVIRONMENT_ID: ${{ vars.T39_PRIVATE_APPROVAL_ENVIRONMENT_ID }}
+      DOTNET_CLI_TELEMETRY_OPTOUT: '1'
+    steps:
+      - name: Verify exact protected approval and run window before building
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$RELAY_ADDRESS" =~ ^sb://fdrt39p-[a-z0-9]{8,14}\.servicebus\.windows\.net/release$ ]]
+          [[ "$SEND_EPOCH" =~ ^[0-9]{10}$ && "$EXPIRES_EPOCH" =~ ^[0-9]{10}$ ]]
+          [[ "$APPROVAL_ENVIRONMENT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          now=$(date -u +%s)
+          (( SEND_EPOCH > now && SEND_EPOCH - now <= 1800 ))
+          (( EXPIRES_EPOCH >= SEND_EPOCH + 900 && EXPIRES_EPOCH - now <= 7200 ))
+          gh api "repos/AniudhNegi/foundry-rag/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson env "$APPROVAL_ENVIRONMENT_ID" \
+              'length == 1 and .[0].state == "approved" and .[0].user.id == 69972736
+               and (.[0].environments|length) == 1 and .[0].environments[0].id == $env
+               and .[0].environments[0].name == "t39-private-publish"' >/dev/null
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Build, scan, and pin the three OCI archives on this runner
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          bash scripts/build_t39_runtime.sh "$GITHUB_SHA"
+          scanner="$RUNNER_TEMP/t39-grype"
+          mkdir "$scanner"
+          curl -fsSL --retry 2 --max-time 120 \
+            https://github.com/anchore/grype/releases/download/v0.124.0/grype_0.124.0_linux_amd64.tar.gz \
+            --output "$scanner/grype.tar.gz"
+          printf '%s  %s\n' eac3d7bfde660dcf286c32da3e470e1dd957fe5fe31bf4b32967587b35fb28fe \
+            "$scanner/grype.tar.gz" | sha256sum --check --strict
+          tar -xzf "$scanner/grype.tar.gz" -C "$scanner" grype
+          bash scripts/scan_t39_runtime.sh "$scanner/grype" | tee "$RUNNER_TEMP/scan.log"
+          frozen="$RUNNER_TEMP/t39-frozen"
+          python3 scripts/freeze_t39_release.py "$frozen" "$RUNNER_TEMP/scan.log" "$GITHUB_SHA"
+          pin=$(sha256sum "$frozen/receipt.json" | cut -d ' ' -f1)
+          python3 scripts/t39_registry_transfer.py --receipt "$frozen/receipt.json" \
+            --receipt-digest "sha256:$pin" pack "$frozen" > "$RUNNER_TEMP/release.oci"
+          # Only the short manifest and digests leave the runner at this stage.
+          printf 't39-source=%s\nreceipt-sha256=%s\n' "$GITHUB_SHA" "$pin"
+          printf 'receipt-base64='; base64 -w0 "$frozen/receipt.json"; printf '\n'
+          printf 'wire-bytes=%s\n' "$(stat -c%s "$RUNNER_TEMP/release.oci")"
+          printf 'wire-sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release.oci" | cut -d ' ' -f1)"
+
+      - name: Wait for the preapproved receiver slot, without sending any bytes
+        working-directory: tools/t39-relay-probe
+        run: |
+          set -euo pipefail
+          dotnet restore --locked-mode
+          dotnet build --no-restore -warnaserror
+          while (( $(date -u +%s) < SEND_EPOCH )); do sleep 5; done
+          (( $(date -u +%s) <= SEND_EPOCH + 90 ))
+
+      - name: Acquire short-lived identity scoped only to one Relay connection
+        uses: azure/login@7184910d9eb2b1c5e48f7073824a90609bb9b6d6
+        with:
+          client-id: ${{ vars.T39_PRIVATE_SENDER_CLIENT_ID }}
+          tenant-id: ${{ vars.T39_PRIVATE_TENANT_ID }}
+          allow-no-subscriptions: true
+
+      - name: Send the same frozen bytes to the scoped private-registry job exactly once
+        working-directory: tools/t39-relay-probe
+        run: |
+          set -euo pipefail
+          now=$(date -u +%s)
+          (( now >= SEND_EPOCH && now <= SEND_EPOCH + 90 && now + 480 < EXPIRES_EPOCH ))
+          wire="$RUNNER_TEMP/release.oci"
+          bytes=$(stat -c%s "$wire")
+          digest=$(sha256sum "$wire" | cut -d ' ' -f1)
+          dotnet run --no-build -- send-release "$RELAY_ADDRESS" "$bytes" "$digest" "$wire"
