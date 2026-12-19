@@ -39,3 +39,19 @@ The GitHub review check is one layer, not a substitute for the required
 federation and protected environments. Live identity wiring, one-shot
 execution, publisher authentication, dependency versions, complete costs,
 independent teardown, and T40 staging remain open.
+
+## Local orchestration checkpoint
+
+The local rehearsal adapter checks the review before opening release archives,
+checks all three archive and image pins before the first transfer, and
+rechecks review expiry at each transfer and before issuing a rehearsal
+record. A mismatching readback stops the sequence without a record. Tests
+use injected offline adapters, not Azure; a partial transfer is not a release
+and the record cannot approve a deployment.
+
+A disposable loopback-registry check on the Mac left the registry empty
+without valid review evidence. With test-only review evidence, it accepted
+only the three pre-scanned archives and verified all 35 manifest and blob
+descriptors by byte count and digest on readback. The registry and its
+helper image were removed. This did not exercise Microsoft Entra, Blob, or
+ACR, and no image bytes left the Mac.
