@@ -213,6 +213,16 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertEqual(len(creds), 2)
         self.assertTrue(all(not x["properties"]["allow"] for x in creds))
 
+        endpoint = next(x for x in t["resources"] if x["type"] == "Microsoft.Network/privateEndpoints")
+        self.assertIn("/subnets/private-services", endpoint["properties"]["subnet"]["id"])
+        self.assertEqual(endpoint["properties"]["privateLinkServiceConnections"][0]["properties"]["groupIds"], ["sites"])
+        role = next(x for x in t["resources"] if x["type"] == "Microsoft.Authorization/roleDefinitions")
+        self.assertEqual(role["properties"]["assignableScopes"], ["[resourceGroup().id]"])
+        self.assertEqual(role["properties"]["permissions"][0]["actions"], ["Microsoft.Web/sites/publish/action"])
+        assignment = next(x for x in t["resources"] if x["type"] == "Microsoft.Authorization/roleAssignments")
+        self.assertIn("Microsoft.Web/sites", assignment["scope"])
+        self.assertIn("-writer", json.dumps(assignment))
+
 
 if __name__ == "__main__":
     unittest.main()

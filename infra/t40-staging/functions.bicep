@@ -97,3 +97,56 @@ resource disableFtpCredentials 'Microsoft.Web/sites/basicPublishingCredentialsPo
   name: 'ftp'
   properties: { allow: false }
 }
+
+// Inbound private SCM and app share one sites private endpoint. Public access
+// and password publishing remain disabled; the deployer uses Entra.
+resource endpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = if (deployApproved) {
+  name: '${prefix}-func-scm'
+  location: 'uksouth'
+  tags: tags
+  properties: {
+    subnet: { id: '${network.id}/subnets/private-services' }
+    privateLinkServiceConnections: [{
+      name: 'sites'
+      properties: { privateLinkServiceId: durable.id, groupIds: ['sites'] }
+    }]
+  }
+}
+resource webDns 'Microsoft.Network/privateDnsZones@2020-06-01' = if (deployApproved) {
+  name: 'privatelink.azurewebsites.net'
+  location: 'global'
+  tags: tags
+}
+resource webDnsLink 'Microsoft.Network/privateDnsZones/virtualNetworkLinks@2020-06-01' = if (deployApproved) {
+  parent: webDns
+  name: prefix
+  location: 'global'
+  tags: tags
+  properties: { virtualNetwork: { id: network.id }, registrationEnabled: false }
+}
+resource endpointDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024-05-01' = if (deployApproved) {
+  parent: endpoint
+  name: 'default'
+  properties: {
+    privateDnsZoneConfigs: [{ name: 'sites', properties: { privateDnsZoneId: webDns.id } }]
+  }
+}
+resource writer 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-writer' }
+resource publishRole 'Microsoft.Authorization/roleDefinitions@2022-04-01' = if (deployApproved) {
+  name: guid(resourceGroup().id, 't40-scm-submit')
+  properties: {
+    roleName: '${prefix} SCM package submit'
+    type: 'CustomRole'
+    assignableScopes: [resourceGroup().id]
+    permissions: [{ actions: ['Microsoft.Web/sites/publish/action'], notActions: [], dataActions: [], notDataActions: [] }]
+  }
+}
+resource publishAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (deployApproved) {
+  scope: durable
+  name: guid(durable.id, writer.id, 't40-scm-submit')
+  properties: {
+    principalId: writer.properties.principalId
+    principalType: 'ServicePrincipal'
+    roleDefinitionId: publishRole.id
+  }
+}

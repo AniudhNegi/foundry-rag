@@ -58,6 +58,26 @@ class TestT40Teardown(unittest.TestCase):
         arm.records.clear()
         self.assertEqual(tick(self.manifest, self.pin, arm, self.now), "verified-absent")
 
+    def test_provider_utc_spelling_and_in_progress_delete(self):
+        stage = "functions"
+        scope = stage_stack(self.run, stage)
+        record = self.record(stage, self.manifest["stages"][stage])
+        record["tags"]["expiresUtc"] = self.run.expires.replace("+00:00", "Z")
+        arm = FakeArm({scope: record})
+        self.assertEqual(tick(self.manifest, self.pin, arm, self.now), "deleting-functions")
+        self.assertEqual(arm.deletions, [scope])
+        record["properties"]["provisioningState"] = "DeletingResources"
+        self.assertEqual(tick(self.manifest, self.pin, arm, self.now), "deleting-functions")
+        self.assertEqual(arm.deletions, [scope])
+        record["properties"]["provisioningState"] = "Succeeded"
+        for unexpected in (None, self.run.expires.removesuffix("+00:00"),
+                           (self.start + timedelta(hours=4, seconds=1)).isoformat()):
+            with self.subTest(unexpected=unexpected):
+                record["tags"]["expiresUtc"] = unexpected
+                with self.assertRaisesRegex(ValueError, "ownership"):
+                    tick(self.manifest, self.pin, arm, self.now)
+        self.assertEqual(arm.deletions, [scope])
+
     def test_does_not_delete_unknown_or_untracked_resources(self):
         runtime = stage_stack(self.run, "runtime")
         arm = FakeArm({runtime: self.record("runtime", [{"id": self.group + "Other/resource"}])})
@@ -78,7 +98,8 @@ class TestT40Teardown(unittest.TestCase):
         pin = fingerprint(self.manifest)
         props = {"principalId": "5b55257f-3868-4b63-a7b0-e395df4dca09"}
         remote = {"id": runtime, "tags": {"purpose": "foundry-rag-synthetic-t40",
-                  "smokeRun": self.run.run_id, "expiresUtc": self.run.expires}, "properties": props}
+                  "smokeRun": self.run.run_id, "expiresUtc": self.run.expires.replace("+00:00", "Z")},
+                  "properties": props}
         arm = FakeArm({runtime: remote})
         self.assertEqual(tick(self.manifest, pin, arm, self.now), "removing-prepared-identities")
         self.assertEqual(arm.deletions, [runtime])

@@ -174,6 +174,7 @@ if [[ "$MODE" = publish ]]; then
     az storage blob download --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file verified-package.zip --only-show-errors --output none
     printf '%s  %s\n' "$PACKAGE_SHA" verified-package.zip | sha256sum --check --strict
     printf 't40-private-function-package-verified sha256:%s\n' "$PACKAGE_SHA"
+    python3 t40_function_package.py submit-private verified-package.zip "$PACKAGE_SHA" "${REGISTRY#fdrt40}" "$T39_EXPIRES"
   fi
   echo 't39-private-publish-three-images-verified-before-upload'
 else

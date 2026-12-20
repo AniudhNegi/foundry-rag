@@ -6,11 +6,12 @@ import sys
 import tempfile
 import unittest
 import zipfile
+from unittest.mock import Mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-from t40_function_package import split  # noqa: E402
+from t40_function_package import split, submit_private_push  # noqa: E402
 
 
 class TestT40PackageWire(unittest.TestCase):
@@ -54,7 +55,7 @@ class TestT40PackageWire(unittest.TestCase):
             self.unpack("c" * 40)
         self.assertFalse(self.o1.exists() or self.o2.exists())
 
-    def test_publisher_reuses_foundation_and_onedeploy_stays_private(self):
+    def test_publisher_reuses_foundation_and_scm_push_stays_private(self):
         import json
 
         bicep = shutil.which("bicep") or str(Path.home() / ".azure/bin/bicep")
@@ -73,11 +74,54 @@ class TestT40PackageWire(unittest.TestCase):
         for r in nested["resources"]:
             if r["type"] in ("Microsoft.Network/virtualNetworks", "Microsoft.Resources/deployments"):
                 self.assertIn("not(parameters('stagingSmoke'))", r["condition"])
-        t = compiled("deploy-function-package")
-        self.assertFalse(t["parameters"]["deployApproved"]["defaultValue"])
-        self.assertFalse(t["parameters"]["privatePackageVerified"]["defaultValue"])
-        ext, = t["resources"]
-        self.assertTrue(ext["name"].endswith("'onedeploy')]"))
-        self.assertFalse(ext["properties"]["remoteBuild"])
-        self.assertIn("function-incoming/released-package.zip", ext["properties"]["packageUri"])
-        self.assertNotIn("sig=", ext["properties"]["packageUri"])
+        nested_source = json.dumps(nested)
+        self.assertIn("submit-private verified-package.zip", nested_source)
+        self.assertNotIn("packageUri", nested_source)
+        self.assertIn("t40-private-function-package-verified", nested_source)
+
+    def test_private_push_checks_dns_digest_deadline_and_posts_exact_zip_once(self):
+        self.unpack()
+        address = "10.53.0.84"
+        conn = Mock()
+        conn.getresponse.return_value.status = 202
+        connect = Mock(return_value=conn)
+        token = Mock(return_value="synthetic-token")
+        dial = Mock()
+
+        def submit(**kwargs):
+            options = dict(connect=connect, clock=lambda: 1000, open_socket=dial,
+                           resolve=lambda *a, **k: [(None, None, None, None, (address, 443))])
+            submit_private_push(self.o2, kwargs.pop("sha", self.hash), "test2020",
+                                kwargs.pop("expires", 1600), token, **(options | kwargs))
+
+        with self.assertRaisesRegex(ValueError, "digest mismatch"):
+            submit(sha="f" * 64)
+        self.assertFalse(token.called)
+        address = "8.8.8.8"
+        with self.assertRaisesRegex(ValueError, "private endpoint"):
+            submit()
+        address = "10.53.0.180"
+        with self.assertRaisesRegex(ValueError, "private endpoint"):
+            submit()
+        address = "10.53.0.84"
+        with self.assertRaisesRegex(ValueError, "deadline"):
+            submit(expires=1090)
+        self.assertFalse(token.called)
+        self.assertFalse(connect.called)
+        submit()
+        token.assert_called_once_with()
+        host = "fdrt40-test2020-fn.scm.azurewebsites.net"
+        connect.assert_called_once_with(host, timeout=75)
+        conn._create_connection((host, 443), 75)
+        dial.assert_called_once_with((address, 443), 75, None)
+        conn.request.assert_called_once_with(
+            "POST", "/api/publish?RemoteBuild=false&Deployer=az_cli", body=self.zip_bytes,
+            headers={"Authorization": "Bearer synthetic-token", "Content-Type": "application/zip",
+                     "Cache-Control": "no-cache"})
+        conn.close.assert_called_once_with()
+        conn.request.reset_mock()
+        conn.getresponse.return_value.status = 307
+        with self.assertRaisesRegex(ValueError, "HTTP 307"):
+            submit()
+        # Do not follow redirects or retry, even within a private network.
+        self.assertEqual(conn.request.call_count, 1)

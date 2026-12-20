@@ -26,7 +26,10 @@ STACKS = {
     "publisher": {"Microsoft.App/managedEnvironments", "Microsoft.App/jobs",
                   "Microsoft.Relay/namespaces", "Microsoft.Relay/namespaces/hybridConnections"},
     "functions": {"Microsoft.Web/serverfarms", "Microsoft.Web/sites",
-                  "Microsoft.Web/sites/basicPublishingCredentialsPolicies"},
+                  "Microsoft.Web/sites/basicPublishingCredentialsPolicies",
+                  "Microsoft.Network/privateEndpoints", "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+                  "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+                  "Microsoft.Authorization/roleDefinitions", "Microsoft.Authorization/roleAssignments"},
     "runtime": {"Microsoft.App/containerApps", "Microsoft.App/jobs"},
     "events": {"Microsoft.EventGrid/systemTopics/eventSubscriptions"},
 }
@@ -39,6 +42,16 @@ for stage in ("foundation", "function-storage"):
     })
 for stage in ("foundation", "function-storage", "publisher"):
     STACKS[stage].add("Microsoft.Authorization/roleAssignments")
+
+
+def same_expiration(actual, expected):
+    """Compare the reviewed instant without treating missing or naive tags as UTC."""
+    if not isinstance(actual, str):
+        return False
+    try:
+        return utc(actual) == utc(expected)
+    except (ValueError, OverflowError):
+        return False
 
 
 class StagingRun(Run):
@@ -56,7 +69,7 @@ class StagingRun(Run):
         if (evidence.get("id", "").casefold() != resource.casefold()
                 or tags.get("purpose") != "foundry-rag-synthetic-t40"
                 or tags.get("smokeRun") != self.run_id
-                or tags.get("expiresUtc") != self.expires):
+                or not same_expiration(tags.get("expiresUtc"), self.expires)):
             raise ValueError("mismatched T40 ownership")
 
 
@@ -99,7 +112,7 @@ def verify_prepared_runtime(run, resource_id, evidence):
     if ((evidence or {}).get("id", "").casefold() != resource_id.casefold()
             or tags.get("purpose") != "foundry-rag-synthetic-t40"
             or tags.get("smokeRun") != run.run_id
-            or tags.get("expiresUtc") != run.expires
+            or not same_expiration(tags.get("expiresUtc"), run.expires)
             or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", (evidence.get("properties") or {}).get("principalId", ""))):
         raise ValueError("prepared runtime identity ownership does not match")
 
@@ -157,7 +170,7 @@ def tick(manifest, pin, azure, now):
             x["id"].casefold() for x in entries
         }:
             raise ValueError("unknown resource in the staging stack")
-        if str(props.get("provisioningState")).casefold() != "deleting":
+        if str(props.get("provisioningState")).casefold() not in {"deleting", "deletingresources"}:
             azure.call("DELETE", scope, "2024-03-01", {
                 "unmanageAction.Resources": "delete", "unmanageAction.ResourceGroups": "detach",
                 "unmanageAction.ManagementGroups": "detach",

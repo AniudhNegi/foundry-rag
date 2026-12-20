@@ -45,6 +45,16 @@ class TestT40Readiness(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "does not belong"):
             self.verify("foundation")
 
+    def test_publisher_requires_private_scm_and_acceptance_is_not_deployment(self):
+        self.assertTrue(self.verify("publisher"))
+        scm = self.records.pop("private_scm_ready")
+        with self.assertRaisesRegex(ValueError, "private_scm_ready"):
+            self.verify("publisher")
+        self.records["private_scm_ready"] = scm
+        self.records.pop("function_scm_succeeded")
+        with self.assertRaisesRegex(ValueError, "function_scm_succeeded"):
+            self.verify("function-package")
+
     def test_never_starts_near_teardown(self):
         self.now = self.start + timedelta(hours=2, minutes=40)
         with self.assertRaisesRegex(ValueError, "not enough time"):

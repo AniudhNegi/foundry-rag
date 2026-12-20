@@ -107,6 +107,10 @@ def inventory(run, sender_principal):
     function = add(stage, f"Microsoft.Web/sites/{p}-fn", "2024-04-01")
     for channel in ("scm", "ftp"):
         add(stage, f"{function}/basicPublishingCredentialsPolicies/{channel}", "2024-04-01")
+    private(stage, "func-scm", "privatelink.azurewebsites.net")
+    role_name = guid(f"{root}/resourceGroups/{run.resource_group}", "t40-scm-submit")
+    add(stage, f"Microsoft.Authorization/roleDefinitions/{role_name}", "2022-04-01")
+    role(stage, function, identities["writer"], "t40-scm-submit")
     stage = "runtime"
     for name in ("api", "reranker"):
         add(stage, f"Microsoft.App/containerApps/{p}-{name}", "2025-01-01")

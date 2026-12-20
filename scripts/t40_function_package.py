@@ -1,14 +1,18 @@
 """Build the exact T40 Durable Functions ZIP or split its bounded Relay frame."""
 import argparse
 import hashlib
+import http.client
+import ipaddress
 import io
 import json
 from pathlib import Path
 import re
+import socket
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 import zipfile
 
 
@@ -124,6 +128,55 @@ def split(source, images, package, package_size, package_sha, image_size, commit
         zp.rename(package)
 
 
+SCM_ENDPOINT_SUBNET = ipaddress.ip_network("10.53.0.64/26")
+
+
+def submit_private_push(package, package_sha, run_id, expires, token_provider, *,
+                        connect=http.client.HTTPSConnection, resolve=socket.getaddrinfo,
+                        open_socket=socket.create_connection, clock=time.time):
+    """Submit once via private SCM, never treating HTTP 202 as a healthy runtime."""
+    if not re.fullmatch(r"[a-z0-9]{8,12}", run_id) or not SHA.fullmatch(package_sha):
+        raise ValueError("invalid protected T40 push pins")
+    if not 90 < expires - clock() <= 4 * 60 * 60:
+        raise ValueError("outside private push deadline")
+    if package.is_symlink() or not package.is_file():
+        raise ValueError("missing private package")
+    with package.open("rb") as stream:
+        data = stream.read(MAX_ZIP + 1)
+    if not 0 < len(data) <= MAX_ZIP or hashlib.sha256(data).hexdigest() != package_sha:
+        raise ValueError("private package digest mismatch")
+    host = f"fdrt40-{run_id}-fn.scm.azurewebsites.net"
+    ips = {ipaddress.ip_address(result[4][0]) for result in resolve(host, 443, type=socket.SOCK_STREAM)}
+    if len(ips) != 1 or not all(ip in SCM_ENDPOINT_SUBNET for ip in ips):
+        raise ValueError("SCM DNS did not resolve to exactly one private endpoint address")
+    private_ip = str(next(iter(ips)))
+    token = token_provider()
+    if not 90 < expires - clock() or not re.fullmatch(r"[A-Za-z0-9_.~-]+", token):
+        raise ValueError("missing identity token or insufficient time to deploy")
+    connection = connect(host, timeout=75)
+    # Pin the resolved private IP for this one request while retaining the
+    # public SCM hostname for normal TLS certificate verification and SNI.
+    def dial(address, timeout, source_address=None):
+        return open_socket((private_ip, address[1]), timeout, source_address)
+    connection._create_connection = dial
+    try:
+        connection.request("POST", "/api/publish?RemoteBuild=false&Deployer=az_cli", body=data,
+                           headers={"Authorization": "Bearer " + token,
+                                    "Content-Type": "application/zip", "Cache-Control": "no-cache"})
+        result = connection.getresponse()
+        if result.status != 202:
+            raise ValueError(f"private SCM package submission returned HTTP {result.status}")
+    finally:
+        connection.close()
+
+
+def managed_identity_token():
+    return subprocess.check_output([
+        "az", "account", "get-access-token", "--resource", "https://management.azure.com/",
+        "--query", "accessToken", "--output", "tsv", "--only-show-errors",
+    ], text=True, timeout=20).strip()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     modes = parser.add_subparsers(dest="mode", required=True)
@@ -137,11 +190,19 @@ def main():
     split_cmd.add_argument("package_sha")
     split_cmd.add_argument("image_size", type=int)
     split_cmd.add_argument("commit")
+    push_cmd = modes.add_parser("submit-private")
+    push_cmd.add_argument("package", type=Path)
+    push_cmd.add_argument("package_sha")
+    push_cmd.add_argument("run_id")
+    push_cmd.add_argument("expires", type=int)
     args = parser.parse_args()
     if args.mode == "build":
         build(args.commit, args.output)
         print(f"package-bytes={args.output.stat().st_size}")
         print(f"package-sha256={digest(args.output)}")
+    elif args.mode == "submit-private":
+        submit_private_push(args.package, args.package_sha, args.run_id, args.expires, managed_identity_token)
+        print(f"t40-private-scm-package-accepted sha256:{args.package_sha}; runtime health unverified")
     else:
         split(args.source, args.images, args.package, args.package_size,
               args.package_sha, args.image_size, args.commit)

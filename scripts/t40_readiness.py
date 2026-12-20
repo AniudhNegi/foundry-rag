@@ -10,9 +10,11 @@ DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 PHASES = {
     "foundation": {"old_teardown_verified", "budget_headroom_verified", "cleanup_armed"},
     "function-storage": {"foundation_healthy"},
-    "publisher": {"foundation_healthy", "package_storage_private", "protected_sender_reviewed", "release_pins_verified"},
+    "publisher": {"foundation_healthy", "package_storage_private", "protected_sender_reviewed",
+                  "release_pins_verified", "function_shell_private", "private_scm_ready"},
     "functions": {"foundation_healthy", "package_storage_private"},
-    "function-package": {"function_shell_private", "publisher_succeeded", "function_zip_blob_readback"},
+    "function-package": {"function_shell_private", "private_scm_ready", "publisher_succeeded",
+                         "function_zip_blob_readback", "function_scm_succeeded"},
     "runtime": {"publisher_succeeded", "pull_only_digests_match", "model_roles_exact"},
     "events": {"runtime_tls_ready", "function_package_healthy", "broker_session_binding_verified",
                "private_bootstrap_succeeded", "signed_in_synthetic_user_verified"},
@@ -20,7 +22,7 @@ PHASES = {
 }
 PINNED = {
     "protected_sender_reviewed", "release_pins_verified", "publisher_succeeded",
-    "function_zip_blob_readback", "pull_only_digests_match", "function_package_healthy",
+    "function_zip_blob_readback", "function_scm_succeeded", "pull_only_digests_match", "function_package_healthy",
 }
 PREEXISTING = {"old_teardown_verified", "budget_headroom_verified", "cleanup_armed",
                "protected_sender_reviewed", "release_pins_verified"}
