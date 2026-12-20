@@ -127,6 +127,20 @@ class TestT40Inventory(unittest.TestCase):
             {"resourceId": e["id"], "changeType": "Create"} for e in stages["publisher"]
         ]}
         check(manifest, pin, "publisher", preview)
+        endpoint = next(res for res in found if res.endswith("/privateEndpoints/fdrt40-test2020-search"))
+        nic = endpoint.replace("/privateEndpoints/", "/networkInterfaces/") + ".nic.28c35fea-2099-4cf5-8ad9-473547bc9423"
+        ignored = {"changeType": "Ignore", "resourceId": nic}
+        observed = [{"id": nic, "endpoint": endpoint}]
+        preview["changes"].append(ignored)
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            check(manifest, pin, "publisher", preview)
+        check(manifest, pin, "publisher", preview, observed)
+        with self.assertRaisesRegex(ValueError, "unverified"):
+            check(manifest, pin, "publisher", preview, [{"id": nic, "endpoint": endpoint + "-unknown"}])
+        ignored["changeType"] = "Modify"
+        with self.assertRaisesRegex(ValueError, "unreviewed"):
+            check(manifest, pin, "publisher", preview, observed)
+        preview["changes"].pop()
         preview["changes"][0]["changeType"] = "Modify"
         with self.assertRaisesRegex(ValueError, "unreviewed"):
             check(manifest, pin, "publisher", preview)

@@ -188,6 +188,13 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertFalse(storage["properties"]["allowSharedKeyAccess"])
         self.assertEqual(storage["properties"]["publicNetworkAccess"], "Disabled")
         self.assertNotIn("listKeys", json.dumps(t))
+        dns_group = next(x for x in t["resources"] if x["type"].endswith("/privateDnsZoneGroups"))
+        dependencies = dns_group["dependsOn"]
+        self.assertIn("zones", dependencies)
+        self.assertNotIn("sub(copyIndex()", json.dumps(dns_group))
+        zone_id = dns_group["properties"]["privateDnsZoneConfigs"][0]["properties"]["privateDnsZoneId"]
+        self.assertIn("resourceId('Microsoft.Network/privateDnsZones'", zone_id)
+        self.assertIn("variables('services')[copyIndex()]", zone_id)
         t = compile_stage("functions.bicep")
         app = next(x for x in t["resources"] if x["type"] == "Microsoft.Web/sites")
         p = app["properties"]

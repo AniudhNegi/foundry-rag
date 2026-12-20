@@ -13,7 +13,6 @@ var tags = { purpose: 'foundry-rag-synthetic-t40', smokeRun: runId, expiresUtc: 
 resource network 'Microsoft.Network/virtualNetworks@2024-05-01' existing = { name: prefix }
 resource worker 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-worker' }
 resource publisher 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-writer' }
-resource blobZone 'Microsoft.Network/privateDnsZones@2020-06-01' existing = { name: 'privatelink.blob.${suffix}' }
 
 // Isolate Durable coordination and deployment state from source document storage.
 resource hostStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = if (deployApproved) {
@@ -103,9 +102,12 @@ resource endpointDns 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@20
   properties: {
     privateDnsZoneConfigs: [{
       name: service
-      properties: { privateDnsZoneId: index == 0 ? blobZone.id : zones[index - 1].id }
+      properties: { privateDnsZoneId: resourceId('Microsoft.Network/privateDnsZones', 'privatelink.${service}.${suffix}') }
     }]
   }
+  // Blob's zone belongs to the foundation. Wait for the two new zones
+  // without a per-item dependency index that can be negative for Blob.
+  dependsOn: [zones]
 }]
 
 output packageContainerUrl string = deployApproved ? uri(hostStorage!.properties.primaryEndpoints.blob, package.name) : ''
