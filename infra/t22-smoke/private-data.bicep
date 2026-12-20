@@ -3,9 +3,11 @@ targetScope = 'resourceGroup'
 param runId string
 param expiresUtc string
 param includeGatewaySubnet bool = false
+param stagingSmoke bool = false
 var region = 'uksouth'
-var prefix = 'fdrt22-${runId}'
-var tags = { purpose: 'foundry-rag-synthetic-t22', smokeRun: runId, expiresUtc: expiresUtc }
+var resourcePrefix = stagingSmoke ? 'fdrt40' : 'fdrt22'
+var prefix = '${resourcePrefix}-${runId}'
+var tags = { purpose: stagingSmoke ? 'foundry-rag-synthetic-t40' : 'foundry-rag-synthetic-t22', smokeRun: runId, expiresUtc: expiresUtc }
 var appSubnet = 'apps'
 var endpointSubnet = 'private-services'
 var roleIds = {
@@ -53,7 +55,18 @@ resource network 'Microsoft.Network/virtualNetworks@2024-05-01' = {
           serviceEndpoints: [{ service: 'Microsoft.ServiceBus', locations: [region] }]
         }
       }
-    ], includeGatewaySubnet ? [
+    ], stagingSmoke ? [
+      {
+        name: 'functions'
+        properties: {
+          addressPrefix: '10.53.0.160/27'
+          delegations: [{
+            name: 'functions'
+            properties: { serviceName: 'Microsoft.App/environments' }
+          }]
+        }
+      }
+    ] : [], includeGatewaySubnet && !stagingSmoke ? [
       {
         name: 'GatewaySubnet'
         properties: { addressPrefix: '10.53.0.128/27' }
@@ -75,7 +88,7 @@ resource search 'Microsoft.Search/searchServices@2023-11-01' = {
   }
 }
 resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
-  name: 'fdrt22${runId}'
+  name: '${resourcePrefix}${runId}'
   location: region
   tags: tags
   kind: 'StorageV2'
@@ -236,3 +249,5 @@ output apiIdentityId string = reader.id
 output searchName string = search.name
 output cosmosEndpoint string = 'https://${cosmos.name}.documents.azure.com'
 output apiPrincipalId string = reader.properties.principalId
+
+output functionsSubnetId string = stagingSmoke ? '${network.id}/subnets/functions' : ''

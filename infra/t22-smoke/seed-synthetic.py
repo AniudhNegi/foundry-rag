@@ -35,7 +35,10 @@ def seed(settings, *, request=_request, provider=container_apps_token_provider):
     run_id = settings["SMOKE_RUN_ID"]
     if not re.fullmatch(r"[a-z0-9]{6,12}", run_id):
         raise ValueError("expected a disposable run ID")
-    prefix = f"fdrt22-{run_id}"
+    stage = settings.get("SMOKE_STAGE", "t22")
+    if stage not in ("t22", "t40"):
+        raise ValueError("expected an explicitly supported disposable smoke stage")
+    prefix = f"fdr{stage}-{run_id}"
     search = f"https://{prefix}.search.windows.net"
     cosmos = f"https://{prefix}.documents.azure.com"
     if (settings["FOUNDRY_SEARCH_ENDPOINT"].rstrip("/") != search

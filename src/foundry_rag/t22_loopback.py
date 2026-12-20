@@ -1,6 +1,7 @@
 """Serve the synthetic browser on localhost and relay authorized synthetic T22 API routes."""
 
 import argparse
+import hashlib
 import http.client
 import ipaddress
 import json
@@ -52,9 +53,10 @@ def reply(start, status, body=b"", kind="application/json"):
     return [body]
 
 
-def app(tenant, client, audience, connect=None):
+def app(tenant, client, audience, connect=None, *, synthetic_fixture=None):
     tenant, client, audience = map(guid, (tenant, client, audience))
     source = files(__package__)
+    fixture_pin = None if synthetic_fixture is None else hashlib.sha256(synthetic_fixture).digest()
     signin = source.joinpath("t22_signin.js").read_bytes()
     flow = source.joinpath("foundry_flow.js").read_bytes()
     html = _HTML.replace(
@@ -81,9 +83,17 @@ def app(tenant, client, audience, connect=None):
         ).replace(b'id="upload">', b'id="upload" disabled>').replace(
             b'id="check">', b'id="check" disabled>',
         ).replace(b"Choose a source or upload a PDF.", b"Sign in to verify your Entra session.")
+    if fixture_pin is not None:
+        html = html.replace(
+            b"Synthetic T22 test. Use only the generated test PDF.",
+            b'Synthetic T40 staging test. Use the <a href="/synthetic-fixture.pdf" download>generated PDF</a>.',
+        )
     routes = {"/": (html, "text/html; charset=utf-8"), "/auth/callback": (html, "text/html; charset=utf-8"),
               "/assets/t22-signin.js": (signin, "text/javascript; charset=utf-8"),
               "/assets/foundry-flow.js": (flow, "text/javascript; charset=utf-8")}
+
+    if fixture_pin is not None:
+        routes["/synthetic-fixture.pdf"] = (synthetic_fixture, "application/pdf")
 
     def serve(env, start_response):
         if env.get("HTTP_HOST") != _HOST or env.get("HTTP_ORIGIN") not in (None, "http://" + _HOST):
@@ -116,6 +126,8 @@ def app(tenant, client, audience, connect=None):
             payload = env["wsgi.input"].read(size)
             if len(payload) != size:
                 return reply(start_response, "400 Bad Request", b'{"error":"incomplete test body"}')
+            if path == _UPLOAD and fixture_pin is not None and hashlib.sha256(payload).digest() != fixture_pin:
+                return reply(start_response, "403 Forbidden", b'{"error":"T40 only accepts the generated test PDF"}')
             headers["Content-Type"] = kind
         conn = None
         try:

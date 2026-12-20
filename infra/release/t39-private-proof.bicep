@@ -2,6 +2,7 @@ targetScope = 'resourceGroup'
 
 @description('Enable only after the exact run manifest is approved and independent teardown is armed.')
 param deployApproved bool = false
+param stagingSmoke bool = false
 @minLength(8)
 @maxLength(14)
 param runId string
@@ -18,17 +19,25 @@ param receiptBase64 string
 param receiptDigest string
 param wireBytes string
 param wireSha string
+param functionPackageBytes string = ''
+param functionPackageSha string = ''
+param imageWireBytes string = ''
 
 var dotnetImage = 'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17'
 var cliImage = 'mcr.microsoft.com/azure-cli@sha256:e69d29b75d1473f69e94de04c43f85e93d0257621b0f018369b91540ba48bf6a'
 var orasTarSha = '6cdc692f929100feb08aa8de584d02f7bcc30ec7d88bc2adc2054d782db57c64'
 
-var name = 'fdrt39p-${runId}'
-var acr = 'fdrt39p${runId}'
+var resourcePrefix = stagingSmoke ? 'fdrt40' : 'fdrt39p'
+var name = '${resourcePrefix}-${runId}'
+var acr = '${resourcePrefix}${runId}'
+var relayName = stagingSmoke ? '${name}-relay' : name
 var locationName = 'uksouth'
-var tags = { purpose: 'foundry-rag-t39-private-publish-proof', smokeRun: runId, expiresUtc: expiresUtc }
+resource foundationVnet 'Microsoft.Network/virtualNetworks@2024-05-01' existing = { name: name }
+resource foundationWriter 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${name}-writer' }
+resource foundationReader 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${name}-reader' }
+var tags = { purpose: stagingSmoke ? 'foundry-rag-synthetic-t40' : 'foundry-rag-t39-private-publish-proof', smokeRun: runId, expiresUtc: expiresUtc }
 
-resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (deployApproved) {
+resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (deployApproved && !stagingSmoke) {
   name: name
   location: locationName
   tags: tags
@@ -50,7 +59,7 @@ resource vnet 'Microsoft.Network/virtualNetworks@2024-05-01' = if (deployApprove
   }
 }
 
-module privateAcr 't39-private-acr.bicep' = if (deployApproved) {
+module privateAcr 't39-private-acr.bicep' = if (deployApproved && !stagingSmoke) {
   name: '${name}-registry'
   params: { deployApproved: true, runId: runId, expiresUtc: expiresUtc }
   dependsOn: [vnet]
@@ -68,12 +77,15 @@ resource environment 'Microsoft.App/managedEnvironments@2025-01-01' = if (deploy
   properties: {
     infrastructureResourceGroup: '${name}-infra'
     workloadProfiles: [{ name: 'Consumption', workloadProfileType: 'Consumption' }]
-    vnetConfiguration: { internal: true, infrastructureSubnetId: '${vnet.id}/subnets/jobs' }
+    vnetConfiguration: {
+      internal: true
+      infrastructureSubnetId: stagingSmoke ? '${foundationVnet.id}/subnets/apps' : '${vnet.id}/subnets/jobs'
+    }
   }
 }
 
 resource relay 'Microsoft.Relay/namespaces@2024-01-01' = if (deployApproved) {
-  name: name
+  name: relayName
   location: locationName
   tags: tags
   sku: { name: 'Standard', tier: 'Standard' }
@@ -99,7 +111,7 @@ resource listener 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (dep
   name: guid(connection.id, writerId, 'relay-listen')
   scope: connection
   properties: {
-    principalId: privateAcr!.outputs.publisherIdentity.principalId
+    principalId: stagingSmoke ? foundationWriter.properties.principalId : privateAcr!.outputs.publisherIdentity.principalId
     principalType: 'ServicePrincipal'
     roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '26e0b698-aa6d-4085-9386-aadae190014d')
   }
@@ -143,7 +155,26 @@ if [[ "$MODE" = publish ]]; then
     sleep 1
   done
   [[ -f /handoff/release.oci ]]
-  bash t39_registry_job.sh "$MODE" "$CLIENT_ID" "$REGISTRY" "$T39_EXPIRES" receipt.json "$RECEIPT_SHA" < /handoff/release.oci
+  input=/handoff/release.oci
+  if [[ "$FOUNDRY_STAGING_PROOF" = t40 ]]; then
+    [[ "$REGISTRY" =~ ^fdrt40[a-z0-9]{8,12}$ ]]
+    curl -fsS --max-time 45 "$base/t40_function_package.py" -o t40_function_package.py
+    printf '%s  %s\n' "$PACKAGE_TOOL_SHA" t40_function_package.py | sha256sum --check --strict
+    python3 t40_function_package.py split "$input" images.oci released-package.zip "$PACKAGE_BYTES" "$PACKAGE_SHA" "$IMAGE_WIRE_BYTES" "$SOURCE"
+    input=images.oci
+  fi
+  bash t39_registry_job.sh "$MODE" "$CLIENT_ID" "$REGISTRY" "$T39_EXPIRES" receipt.json "$RECEIPT_SHA" < "$input"
+  if [[ "$FOUNDRY_STAGING_PROOF" = t40 ]]; then
+    (( $(date -u +%s) < T39_EXPIRES ))
+    export AZURE_CONFIG_DIR="$(mktemp -d)"
+    trap 'rm -rf -- "$AZURE_CONFIG_DIR"' EXIT
+    az login --identity --client-id "$CLIENT_ID" --allow-no-subscriptions --only-show-errors >/dev/null
+    account="fdrt40fn${REGISTRY#fdrt40}"
+    az storage blob upload --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file released-package.zip --overwrite false --only-show-errors --output none
+    az storage blob download --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file verified-package.zip --only-show-errors --output none
+    printf '%s  %s\n' "$PACKAGE_SHA" verified-package.zip | sha256sum --check --strict
+    printf 't40-private-function-package-verified sha256:%s\n' "$PACKAGE_SHA"
+  fi
   echo 't39-private-publish-three-images-verified-before-upload'
 else
   [[ "$MODE" = readback ]]
@@ -153,6 +184,7 @@ fi
 '''
 
 var commonEnv = [
+  { name: 'FOUNDRY_STAGING_PROOF', value: stagingSmoke ? 't40' : 't39' }
   { name: 'SOURCE', value: sourceCommit }
   { name: 'REGISTRY', value: acr }
   { name: 'T39_EXPIRES', value: expiresEpoch }
@@ -162,6 +194,10 @@ var commonEnv = [
   { name: 'TRANSFER_SHA', value: fileHashes.transfer }
   { name: 'JOB_SHA', value: fileHashes.job }
   { name: 'ORAS_SHA', value: orasTarSha }
+  { name: 'PACKAGE_TOOL_SHA', value: stagingSmoke ? fileHashes.t40Package : '' }
+  { name: 'PACKAGE_BYTES', value: functionPackageBytes }
+  { name: 'PACKAGE_SHA', value: functionPackageSha }
+  { name: 'IMAGE_WIRE_BYTES', value: imageWireBytes }
 ]
 
 var modes = ['publish', 'readback']
@@ -193,7 +229,9 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
           args: [acrBoot]
           env: concat(commonEnv, [
             { name: 'MODE', value: mode }
-            { name: 'CLIENT_ID', value: i == 0 ? privateAcr!.outputs.publisherIdentity.clientId : privateAcr!.outputs.readbackIdentity.clientId }
+            { name: 'CLIENT_ID', value: stagingSmoke
+                ? (i == 0 ? foundationWriter.properties.clientId : foundationReader.properties.clientId)
+                : (i == 0 ? privateAcr!.outputs.publisherIdentity.clientId : privateAcr!.outputs.readbackIdentity.clientId) }
           ])
           volumeMounts: i == 0 ? [{ volumeName: 'handoff', mountPath: '/handoff' }] : []
           resources: { cpu: json('1.0'), memory: '2Gi' }
@@ -205,11 +243,11 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
         args: [relayBoot]
         env: [
           { name: 'SOURCE', value: sourceCommit }
-          { name: 'CLIENT_ID', value: privateAcr!.outputs.publisherIdentity.clientId }
+          { name: 'CLIENT_ID', value: stagingSmoke ? foundationWriter.properties.clientId : privateAcr!.outputs.publisherIdentity.clientId }
           { name: 'PROGRAM_SHA', value: fileHashes.program }
           { name: 'PROJECT_SHA', value: fileHashes.project }
           { name: 'LOCK_SHA', value: fileHashes.lock }
-          { name: 'RELAY_ADDRESS', value: 'sb://${name}.servicebus.windows.net/release' }
+          { name: 'RELAY_ADDRESS', value: 'sb://${relayName}.servicebus.windows.net/release' }
           { name: 'WIRE_BYTES', value: wireBytes }
           { name: 'WIRE_SHA', value: wireSha }
         ]
@@ -221,8 +259,7 @@ resource jobs 'Microsoft.App/jobs@2025-01-01' = [for (mode, i) in modes: if (dep
   dependsOn: [listener]
 }]
 
-output resourceIds array = deployApproved ? concat(privateAcr!.outputs.resourceIds, [
-  vnet.id
+output resourceIds array = deployApproved ? concat(stagingSmoke ? [] : concat(privateAcr!.outputs.resourceIds, [vnet.id]), [
   environment.id
   relay.id
   connection.id

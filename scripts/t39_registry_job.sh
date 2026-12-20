@@ -14,9 +14,14 @@ registry=$3
 expires=$4
 receipt=$5
 receipt_digest=$6
+case "${FOUNDRY_STAGING_PROOF:-t39}" in
+  t39) registry_pattern='^fdrt39p[a-z0-9]{8,14}$';;
+  t40) registry_pattern='^fdrt40[a-z0-9]{8,12}$';;
+  *) exit 2;;
+esac
 if [[ ! "$mode" =~ ^(publish|readback)$ ||
       ! "$client_id" =~ ^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$ ||
-      ! "$registry" =~ ^fdrt39p[a-z0-9]{8,14}$ ||
+      ! "$registry" =~ $registry_pattern ||
       ! "$expires" =~ ^[0-9]{10}$ ||
       ! "$receipt_digest" =~ ^sha256:[a-f0-9]{64}$ ]]; then
   echo 'T39 proof arguments do not match the isolated staging footprint' >&2

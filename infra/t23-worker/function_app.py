@@ -20,6 +20,10 @@ from foundry_rag.source_access import CosmosSourceAccess
 if os.environ.get("FOUNDRY_T25_RECONCILE") == "1" and os.environ.get("FOUNDRY_T24_FAILURES") != "1":
     raise ValueError("T25 reconciliation requires T24 failure recovery")
 
+if os.environ.get("FOUNDRY_STAGE_OPERATION_LOGS") == "1":
+    from foundry_rag.operations import enable_stage_operation_logs
+    enable_stage_operation_logs()
+
 app = df.DFApp()
 
 
@@ -62,7 +66,8 @@ def registrations(body):
 
 
 @app.service_bus_queue_trigger(arg_name="msg", queue_name="blob-ingest",
-                               connection="FoundryServiceBus", auto_complete_messages=True)
+                               connection="FoundryServiceBus", auto_complete_messages=True,
+                               is_sessions_enabled=os.environ.get("FOUNDRY_T40_QUEUE_SESSIONS") == "1")
 @app.durable_client_input(client_name="client")
 async def t23_queue(msg: func.ServiceBusMessage, client):
     try:

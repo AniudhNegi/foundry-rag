@@ -38,7 +38,7 @@ def start_shell(connection, command):
     raise OSError("console connection not ready")
 
 
-def socket_factory(host, worker):
+def socket_factory(host, worker, *, group="rag_foundry_test", check_app=None, python_executable="python"):
     # Use the already authenticated local Azure CLI context. No client secret or second image.
     from azure.cli.core import get_default_cli
     from azure.cli.command_modules.containerapp._clients import ContainerAppClient
@@ -49,16 +49,20 @@ def socket_factory(host, worker):
     if Profile(cli_ctx=cli).get_subscription()["id"] != "9c5ce900-1547-42c5-b5ad-a0cd9d5e13d9":
         raise ValueError("unexpected Azure context")
     cmd = SimpleNamespace(cli_ctx=cli)
-    app = ContainerAppClient.show(cmd, "rag_foundry_test", worker)
+    app = ContainerAppClient.show(cmd, group, worker)
+    if check_app is not None:
+        check_app(app)
     revision = app["properties"]["latestReadyRevisionName"]
-    replicas = ContainerAppClient.list_replicas(cmd, "rag_foundry_test", worker, revision)
+    replicas = ContainerAppClient.list_replicas(cmd, group, worker, revision)
     replica, = replicas
-    detail = ContainerAppClient.get_replica(cmd, "rag_foundry_test", worker, revision, replica["name"])
+    detail = ContainerAppClient.get_replica(cmd, group, worker, revision, replica["name"])
     container, = detail["properties"]["containers"]
-    connection = WebSocketConnection(cmd, "rag_foundry_test", worker, revision, replica["name"], container["name"], "sh")
+    connection = WebSocketConnection(cmd, group, worker, revision, replica["name"], container["name"], "sh")
     connection._socket.settimeout(30)
     program = _REMOTE.replace("HOST", repr(host))
-    command = "stty -echo; exec python -u -c " + shlex.quote(program) + "\n"
+    if python_executable not in ("python", "python3"):
+        raise ValueError("unsupported Python executable")
+    command = f"stty -echo; exec {python_executable} -u -c " + shlex.quote(program) + "\n"
     try:
         start_shell(connection, command)
     except BaseException:

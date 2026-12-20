@@ -15,14 +15,36 @@ def verify(template):
     jobs, = [r for r in resources if r["type"] == "Microsoft.App/jobs"]
     listener, = [r for r in resources if r["type"] == "Microsoft.Authorization/roleAssignments"
                  and "'relay-listen'" in r["name"]]
-    require(all(r["condition"] == "[parameters('deployApproved')]" for r in resources),
-            "a parent Azure resource is not gated")
+    staging = "stagingSmoke" in template["parameters"]
+    if staging:
+        require(template["parameters"]["stagingSmoke"]["defaultValue"] is False,
+                "staging mode may not become the T39 default")
+    for r in resources:
+        gate = "[parameters('deployApproved')]"
+        if staging and r["type"] in ("Microsoft.Network/virtualNetworks", "Microsoft.Resources/deployments"):
+            gate = "[and(parameters('deployApproved'), not(parameters('stagingSmoke')))]"
+        require(r["condition"] == gate, "a parent Azure resource is not gated")
     module_id = "resourceId('Microsoft.Resources/deployments', format('{0}-registry', variables('name')))"
     for resource in (jobs, listener):
         require("[" + module_id + "]" in resource["dependsOn"],
                 "identity consumer can run before the registry module")
-        require("reference(resourceId('Microsoft.ManagedIdentity" not in json.dumps(resource),
-                "identity property is looked up directly from the parent")
+        serialized_resource = json.dumps(resource)
+        if staging:
+            # T40's branch may use the identities from its already-deployed
+            # foundation. Remove only complete, known lazy false/true branches
+            # so the original T39 check still examines the default branch.
+            writer = ("reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', "
+                      "format('{0}-writer', variables('name'))), '2023-01-31')")
+            reader = writer.replace("-writer", "-reader")
+            staging_only = (
+                writer + ".principalId",
+                writer + ".clientId",
+                f"if(equals(copyIndex(), 0), {writer}.clientId, {reader}.clientId)",
+            )
+            for value in staging_only:
+                serialized_resource = serialized_resource.replace(f"if(parameters('stagingSmoke'), {value}, ", "")
+        require("reference(resourceId('Microsoft.ManagedIdentity" not in serialized_resource,
+                "identity property is looked up directly from the T39 parent")
     principal = listener["properties"]["principalId"]
     require(module_id in principal and ".outputs.publisherIdentity.value.principalId" in principal,
             "Relay listener must use the scoped writer's module output")

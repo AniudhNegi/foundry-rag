@@ -10,12 +10,15 @@ param runId string
 
 @description('Hard teardown deadline for the isolated publishing proof, in UTC.')
 param expiresUtc string
+param stagingSmoke bool = false
 
 var locationName = 'uksouth'
-var prefix = 'fdrt39p-${runId}'
-var registryName = 'fdrt39p${runId}'
+var resourcePrefix = stagingSmoke ? 'fdrt40' : 'fdrt39p'
+var prefix = '${resourcePrefix}-${runId}'
+var registryName = '${resourcePrefix}${runId}'
+var endpointSubnetName = stagingSmoke ? 'private-services' : 'registry-private-endpoint'
 var tags = {
-  purpose: 'foundry-rag-t39-private-publish-proof'
+  purpose: stagingSmoke ? 'foundry-rag-synthetic-t40' : 'foundry-rag-t39-private-publish-proof'
   smokeRun: runId
   expiresUtc: expiresUtc
 }
@@ -48,7 +51,7 @@ resource endpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = if (deployAp
   location: locationName
   tags: tags
   properties: {
-    subnet: { id: '${network.id}/subnets/registry-private-endpoint' }
+    subnet: { id: '${network.id}/subnets/${endpointSubnetName}' }
     privateLinkServiceConnections: [{
       name: 'registry'
       properties: {

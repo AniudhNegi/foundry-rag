@@ -5,10 +5,11 @@ param inputStorageName string
 param testNetworkName string
 param workerPrincipalId string
 param workerIdentityId string
+param stagingSmoke bool = false
 
 var region = 'uksouth'
-var prefix = format('fdrt22-{0}', runId)
-var tags = { purpose: 'foundry-rag-synthetic-t22', smokeRun: runId, expiresUtc: expiresUtc }
+var prefix = stagingSmoke ? 'fdrt40-${runId}' : 'fdrt22-${runId}'
+var tags = { purpose: stagingSmoke ? 'foundry-rag-synthetic-t40' : 'foundry-rag-synthetic-t22', smokeRun: runId, expiresUtc: expiresUtc }
 var senderRole = '69a216fc-b8fb-44d8-bc22-1f3c2cd27a39'
 var receiverRole = '4f6d3b9b-027b-4f4c-9142-0e5a2a2247e0'
 
@@ -52,6 +53,7 @@ resource queue 'Microsoft.ServiceBus/namespaces/queues@2024-01-01' = {
     deadLetteringOnMessageExpiration: true
     maxDeliveryCount: 3
     requiresDuplicateDetection: true
+    requiresSession: stagingSmoke
     duplicateDetectionHistoryTimeWindow: 'PT10M'
   }
   dependsOn: [rules]
@@ -112,7 +114,9 @@ resource zoneGroup 'Microsoft.Network/privateEndpoints/privateDnsZoneGroups@2024
     privateDnsZoneConfigs: [{ name: 'servicebus', properties: { privateDnsZoneId: dns.id } }]
   }
 }
-resource events 'Microsoft.EventGrid/systemTopics/eventSubscriptions@2022-06-15' = {
+// T40 creates the topic and queue but no subscription in the foundation.
+// A separate reviewed phase must verify the sole consumer before activating delivery.
+resource events 'Microsoft.EventGrid/systemTopics/eventSubscriptions@2022-06-15' = if (!stagingSmoke) {
   parent: topic
   name: 'synthetic-inputs-created'
   properties: {

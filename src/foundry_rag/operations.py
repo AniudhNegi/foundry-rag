@@ -26,6 +26,18 @@ _REASONS = frozenset({"timeout", "provider_rejected", "throttled", "processing_f
                       "job_unavailable", "job_not_enrolled", "upload_not_eligible", "retry_budget"})
 
 
+def enable_stage_operation_logs():
+    """Enable only allowlisted operation JSON, never general request logging."""
+    logger = logging.getLogger("foundry.operations")
+    if not any(getattr(h, "name", "") == "foundry-stage-operations" for h in logger.handlers):
+        handler = logging.StreamHandler()
+        handler.set_name("foundry-stage-operations")
+        handler.setFormatter(logging.Formatter("%(message)s"))
+        logger.addHandler(handler)
+    logger.setLevel(logging.INFO)
+    logger.propagate = False
+
+
 def _log(row):
     logging.getLogger("foundry.operations").info("%s", json.dumps(row, separators=(",", ":")))
 

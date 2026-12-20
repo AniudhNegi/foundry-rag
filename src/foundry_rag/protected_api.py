@@ -75,6 +75,9 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
 
 
 if __name__ == "__main__":
+    if os.environ.get("FOUNDRY_STAGE_OPERATION_LOGS") == "1":
+        from .operations import enable_stage_operation_logs
+        enable_stage_operation_logs()
     origin = os.environ.get("FOUNDRY_RERANK_ORIGIN")
     credential = os.environ.get("FOUNDRY_RERANK_TOKEN")
     ranker = None
