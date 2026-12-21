@@ -10,6 +10,10 @@ class PublicationError(RuntimeError):
     """The staged version was not published."""
 
 
+class PublicationNotVisible(PublicationError):
+    """An acknowledged write has not reached the verified Search view yet."""
+
+
 @dataclass(frozen=True)
 class IndexedChunk:
     chunk: Chunk
@@ -68,8 +72,13 @@ def publish(source, chunks, *, dimensions, embedding_version, batch_size, embed,
         if set(statuses) != set(ids) or any(statuses[key] is not True for key in ids):
             raise PublicationError("one or more index writes failed; previous version remains active")
 
-    if set(index.present_ids(source.key, embedding_version)) != expected:
+    observed = set(index.present_ids(source.key, embedding_version))
+    if not observed <= expected:
         raise PublicationError("indexed IDs do not match staged manifest")
+    if observed != expected:
+        # Accepted writes can temporarily be absent from the searchable view.
+        # Never promote a partial or unverified version.
+        raise PublicationNotVisible("indexed IDs do not match staged manifest yet")
     if not publication.activate(source, expected_revision, frozenset(expected), embedding_version):
         raise PublicationError("source was revoked or publication revision changed")
     return frozenset(expected)

@@ -1,7 +1,7 @@
 import unittest
 
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceVersion
-from foundry_rag.publication import PublicationError, publish
+from foundry_rag.publication import PublicationError, PublicationNotVisible, publish
 
 
 class MemoryIndex:
@@ -72,4 +72,42 @@ class PublicationTests(unittest.TestCase):
         self.catalog.allowed = False
         with self.assertRaises(PublicationError):
             self.run_publish()
+        self.assertEqual(self.catalog.active, "v1")
+
+    def test_acknowledged_write_can_lag_search_readback(self):
+        present = self.index.present_ids
+        lagged = set()
+
+        def visibility(key, version):
+            visible = present(key, version)
+            if self.index.calls and not lagged:
+                lagged.add(True)
+                return set(list(sorted(visible))[:1])
+            return visible
+
+        self.index.present_ids = visibility
+        with self.assertRaises(PublicationNotVisible):
+            self.run_publish()
+        self.assertEqual(self.catalog.active, "v1")
+        self.assertEqual(len(self.index.rows), 3)
+        self.assertEqual(len(self.index.calls), 3)
+
+        def no_duplicate_embedding(_):
+            self.fail("already verified chunks must not be re-embedded")
+
+        self.assertEqual(self.run_publish(no_duplicate_embedding), {c.key for c in self.chunks})
+        self.assertEqual(self.catalog.active, "v2")
+        self.assertEqual(len(self.index.calls), 3)
+
+    def test_unexpected_readback_id_is_terminal(self):
+        present = self.index.present_ids
+
+        def visibility(key, version):
+            actual = present(key, version)
+            return actual | {"unexpected"} if self.index.calls else actual
+
+        self.index.present_ids = visibility
+        with self.assertRaises(PublicationError) as caught:
+            self.run_publish()
+        self.assertNotIsInstance(caught.exception, PublicationNotVisible)
         self.assertEqual(self.catalog.active, "v1")

@@ -148,6 +148,38 @@ class DurableWorkerTests(TestCase):
             run.send({"state": "ready"})
         self.assertEqual(result.exception.value, {"state": "ready"})
 
+
+    def test_verified_search_visibility_lag_uses_bounded_durable_retry(self):
+        from foundry_rag.publication import PublicationError, PublicationNotVisible
+        ref = PdfJobRef("a" * 64, "b" * 64)
+        entry = Enrollment("tenant", "c", "fixture/", "read")
+        job = {"tenant": "tenant", "collection": "c", "policy": "read", "pipeline": "v1"}
+        args = {"store": SimpleNamespace(lookup_job=lambda *a: job),
+                "entries": (entry,), "pipeline": "v1", "source_binding": lambda *a: True}
+
+        def lag(*_):
+            raise PublicationNotVisible("acknowledged but not queryable")
+
+        hint = run_publication(ref, processor=lag, **args)
+        self.assertEqual(hint["state"], "transient")
+        self.assertEqual(hint["retry_after"], 3)
+        self.assertIsInstance(hint["not_before"], int)
+
+        clock = Clockwork(ref.job_id)
+        clock.get_input = ref.payload
+        clock.current_utc_datetime = datetime.fromtimestamp(hint["not_before"] - 3, tz=timezone.utc)
+        run = orchestrate_publication(clock)
+        self.assertEqual(next(run), ("t23_publish_pdf", ref.payload()))
+        self.assertGreaterEqual((run.send(hint) - clock.current_utc_datetime).total_seconds(), 3)
+        self.assertEqual(run.send(None), ("t23_publish_pdf", ref.payload()))
+
+        def mismatch(*_):
+            raise PublicationError("metadata mismatch")
+
+        with self.assertRaises(PublicationError) as exc:
+            run_publication(ref, processor=mismatch, **args)
+        self.assertNotIsInstance(exc.exception, PublicationNotVisible)
+
     def test_retry_ceiling_bails_out_without_scheduling_early(self):
         ref = PdfJobRef("a" * 64, "b" * 64)
         clock = Clockwork(ref.job_id)

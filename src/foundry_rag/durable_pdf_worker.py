@@ -15,6 +15,7 @@ from .blob_ingress import BlobDiscovery
 from .contracts import digest
 from .pdf_checkpoints import ATTEMPTS, retry_delay
 from .provider_retry import TRANSIENT_HTTP, retry_after_seconds
+from .publication import PublicationNotVisible
 
 _ID = re.compile(r"[0-9a-f]{64}")
 
@@ -94,6 +95,9 @@ def run_publication(ref, *, store, entries, pipeline, source_binding, processor)
         return {"state": "failed", "reason": "job_not_enrolled"}
     try:
         outcome = processor(match[0], job)
+    except PublicationNotVisible:
+        # Re-enter through the job and source checks; retain the existing retry budget.
+        return throttled(3)
     except ValueError:
         # Malformed or unsupported document data is terminal, not a provider
         # outage. Never put parser messages, paths or document bytes in history.
