@@ -312,6 +312,51 @@ class ReconciliationTests(TestCase):
         self.assertEqual(captured[0][1]['Cache-Control'], 'no-store')
         self.assertNotIn(b'1.29', b''.join(result))
 
+    def test_t41_reindex_during_generation_cannot_return_stale_citation(self):
+        from foundry_rag.operations import observe_with
+        def choose_score(*, evidence, **kwargs):
+            selected, = [e for e in evidence if 'Document D score:' in e['untrusted_text']]
+            return [{'evidence_id': selected['evidence_id'], 'quote': selected['untrusted_text']}]
+
+        self.models.choose_quotes = choose_score
+        _, old_evidence = self.begin()
+        old_version = self.catalog.active_source()
+        original = self.models.choose_quotes
+        traces = []
+
+        def replace_during_generation(**kwargs):
+            result = original(**kwargs)
+            self.current = 'v2'
+            self.inputs['v2'] = make_pdf('Document D score: 2.58')
+            new = self.controller.event(self.event(etag='v2'))
+            self.assertEqual(self.publish(new), 'published')
+            self.models.choose_quotes = original
+            return result
+
+        self.models.choose_quotes = replace_during_generation
+        with observe_with(traces.append):
+            self.assertTrue(self.query.query('What is the score?').abstained)
+            self.assertIsNone(self.query.resolve(old_evidence))
+            self.assertEqual(self.catalog.active_source().version, 'v2')
+            answer = self.query.query('What is the score?')
+            self.assertFalse(answer.abstained)
+            claim, = answer.claims
+            self.assertEqual(claim.citation.source.version, 'v2')
+            self.assertIn('2.58', claim.quote)
+            self.assertNotEqual(claim.evidence_id, old_evidence)
+            preview = self.query.resolve(claim.evidence_id)
+            self.assertEqual(preview.citation.source.version, 'v2')
+            self.assertIn(b'2.58', preview.content)
+        self.assertNotEqual(self.catalog.active_source().key, old_version.key)
+        self.assertTrue(any(r['stage'] == 'query' and r['outcome'] == 'abstain' for r in traces))
+        self.assertTrue(any(r['stage'] == 'preview' and r['outcome'] == 'denied' for r in traces))
+        self.assertTrue(any(r['stage'] == 'publish' and r['outcome'] == 'ok' for r in traces))
+        self.assertTrue(any(r['stage'] == 'query' and r['outcome'] == 'ok' for r in traces))
+        self.t41_evidence = [{'expected_source_version': 'v2', 'prior_version': old_version.version,
+                              'observed_outcome': 'old_answer_abstained_old_citation_denied_new_version_answered',
+                              'traces': [{field: r[field] for field in ('trace_id', 'stage', 'version_key', 'outcome')}
+                                         for r in traces]}]
+
     def test_missing_or_extra_search_rows_rebuild_with_persisted_reset_after_failure(self):
         old, evidence = self.begin()
         row = deepcopy(next(iter(self.rows.values())))

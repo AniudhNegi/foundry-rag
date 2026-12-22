@@ -177,6 +177,12 @@ class FailureTests(TestCase):
         self.journal.finish(ref, 0, {'state': 'failed', 'reason': 'provider_rejected'})
         self.assertEqual(self.journal.read(ref)['phase'], 'ready')
         self.assertEqual(self.journal.read(self.ref)['phase'], 'failed')
+        self.t41_evidence = [{'expected_source_version': 'version1', 'observed_outcome': 'immutable_invalid_version_failed',
+                              'traces': [{field: r[field] for field in ('trace_id', 'stage', 'version_key', 'outcome')}
+                                         for r in spans]},
+                             {'expected_source_version': 'version2', 'observed_outcome': 'corrected_new_version_replayed_ready',
+                              'traces': [{field: r[field] for field in ('trace_id', 'stage', 'version_key', 'outcome')}
+                                         for r in replay_spans]}]
 
     def test_concurrent_duplicate_replay_and_start_before_ack_recover_once(self):
         self.journal.finish(self.ref, 0, {'state': 'failed', 'reason': 'provider_rejected'})
