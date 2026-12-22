@@ -53,12 +53,12 @@ def verify_cost(cost, now):
     return posted
 
 
-def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receipt, now):
+def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receipt, now, *, workflow_name='T40 protected staging teardown', environment_name='t40-private-teardown'):
     if (type(environment_id) is not int or environment_id <= 0
             or workflow.get("head_sha") != commit
             or workflow.get("head_branch") != "main"
             or workflow.get("head_repository", {}).get("id") != REPOSITORY
-            or workflow.get("name") != "T40 protected staging teardown"
+            or workflow.get("name") != workflow_name
             or workflow.get("status") != "in_progress"
             or workflow.get("run_attempt") != 1
             or workflow.get("actor", {}).get("login") != "github-actions[bot]"
@@ -70,7 +70,7 @@ def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receip
     envs = approval.get("environments") or []
     if (approval.get("state") != "approved" or approval.get("user", {}).get("id") != OWNER
             or len(envs) != 1 or envs[0].get("id") != environment_id
-            or envs[0].get("name") != "t40-private-teardown"):
+            or envs[0].get("name") != environment_name):
         raise ValueError("the owner did not approve the bound teardown environment")
     if receipt != {"manifest_sha256": pin, "run_id": run.run_id, "cleanup": run.cleanup,
                    "expires": run.expires, "runner": str(workflow["id"])}:

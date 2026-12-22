@@ -94,3 +94,24 @@ stack watcher deletes external access. Provider availability, quota, actual
 cost and hosted privacy readbacks are still unverified. The local readiness
 gate rejects missing, mock, cross-run or stale observations, and requires the
 exact nine recovery-enabled function names before event activation.
+
+## First-write gate and acceptance receipt
+
+A separate T41 launch gate checks an exact, fresh successful CI result,
+owner-approved single-run allowance, actual posted INR plus unsettled
+usage and tax reserves, owner-reviewed protected cleanup receipt, independently
+armed temporary Entra/GitHub/Key Vault access cleanup, both trusted-service
+exceptions, and exact per-stage what-if. No cloud action is performed by
+the verifier. A local test of the verifier does not create or arm those
+external resources.
+
+The receipt validator requires the pinned five file hashes and exact GitHub
+commit (synthetic fixture.py first line T41_CODE_MARKER = 417), all six
+authorized browser/API answers, same-version previews and restricted reader
+denials, exact extraction/index/publication/query/reranking/generation/preview
+traces, and all staged fault results. Audio is checked via the actual WAV
+preview rather than a nonexistent text preview. Actual Event Grid
+dead-letter delivery is mandatory, not simulated success. Controlled
+Azure fault injection is distinct from a naturally occurring provider error.
+This validator checks supplied evidence structure; the operator must obtain
+authentic readbacks. Neither it nor an offline unit test is live acceptance.

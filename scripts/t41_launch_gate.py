@@ -1,0 +1,93 @@
+"""Offline, fail-closed first-write and later-stage gate for one T41 proof."""
+from datetime import timedelta
+from decimal import Decimal
+import re
+
+from t22_deadline import utc
+from t40_check_preview import check
+from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
+from t41_inventory import reviewed
+
+HEX = re.compile(r"[a-f0-9]{64}")
+ACCESS = {
+    "temporary_entra_cleanup_armed",
+    "synthetic_github_app_cleanup_armed",
+    "exact_key_vault_access_cleanup_armed",
+    "temporary_github_settings_cleanup_armed",
+    "storage_exception_scope_approved",
+    "video_storage_exception_scope_approved",
+}
+
+
+def verify_cost(cost, approval, now, run, pin, commit):
+    """Reserve all outstanding charges and the approved whole-test amount."""
+    if cost.get("currency") != "INR" or not timedelta(0) <= now - utc(cost["observed_at"]) <= timedelta(minutes=30):
+        raise ValueError("refresh actual INR spend")
+    if (approval.get("run") != run.run_id or approval.get("manifest_sha256") != pin
+            or approval.get("commit") != commit or approval.get("approved_by") != 69972736
+            or approval.get("synthetic_only") is not True or approval.get("single_run") is not True
+            or not utc(run.started) - timedelta(hours=2) <= utc(approval["observed_at"]) <= now):
+        raise ValueError("missing one-time owner approval for the exact T41 run")
+    posted = money(cost["posted"])
+    unsettled = money(cost["unsettled_reserve"])
+    prior_tax = money(cost["prior_tax_reserve"])
+    estimate = money(cost["estimated_total_with_tax"])
+    allowance = money(approval["maximum_total_inr"])
+    if not Decimal(0) < estimate <= allowance:
+        raise ValueError("tax-inclusive estimate exceeds exact approved allowance")
+    if posted + unsettled + prior_tax + allowance > BUDGET:
+        raise ValueError("cumulative project budget would be exceeded")
+    if cost.get("unposted_usage_accounted_for") is not True:
+        raise ValueError("prior unsettled usage must be accounted for")
+    return posted
+
+
+def verify_stage(manifest, pin, commit, stage, evidence, now):
+    now = utc(now)
+    run, _ = reviewed(manifest, pin)
+    verify_ci(commit, evidence["ci"])
+    posted = verify_cost(evidence["cost"], evidence["approval"], now, run, pin, commit)
+    if not utc(run.started) <= now < utc(run.cleanup) - timedelta(minutes=15):
+        raise ValueError("insufficient staging time")
+    if stage == "foundation" and now > utc(run.started) + timedelta(minutes=10):
+        raise ValueError("first-write slot expired")
+    cleanup = evidence["teardown"]
+    # The protected job and arming receipt must match exactly; its original
+    # first-write slot is checked separately from the current later stage.
+    verify_cleanup(run, pin, commit, cleanup, evidence["approvals"], evidence["environment_id"],
+                   evidence["armed"], utc(run.started), workflow_name="T41 protected staging teardown",
+                   environment_name="t41-private-teardown")
+    records = evidence["access"]
+    if set(records) != ACCESS:
+        raise ValueError("missing independently scoped temporary access and exception approvals")
+    for name, row in records.items():
+        if (row.get("run") != run.run_id or row.get("commit") != commit or row.get("manifest_sha256") != pin
+                or row.get("passed") is not True or not HEX.fullmatch(row.get("receipt_sha256", ""))
+                or not utc(run.started) - timedelta(minutes=30) <= utc(row["observed_at"]) <= now):
+            raise ValueError("scope not confirmed: " + name)
+    preview = evidence["preview"]
+    if (preview.get("manifest_sha256") != pin or preview.get("commit") != commit
+            or preview.get("stage") != stage
+            or not timedelta(0) <= now - utc(preview["observed_at"]) <= timedelta(minutes=15)):
+        raise ValueError("stale or mismatched exact what-if")
+    check(manifest, pin, stage, preview["result"], preview.get("provider_nics", ()), validate_manifest=reviewed)
+    return {"stage": stage, "run": run.run_id, "commit": commit, "posted_inr": str(posted),
+            "manifest_sha256": pin, "cleanup_at": run.cleanup}
+
+
+if __name__ == "__main__":
+    from argparse import ArgumentParser
+    from datetime import datetime, timezone
+    from pathlib import Path
+    import json
+
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("manifest_pin")
+    parser.add_argument("commit")
+    parser.add_argument("stage")
+    parser.add_argument("evidence", type=Path)
+    args = parser.parse_args()
+    print(json.dumps(verify_stage(json.loads(args.manifest.read_text()), args.manifest_pin,
+                                  args.commit, args.stage, json.loads(args.evidence.read_text(), parse_float=Decimal),
+                                  datetime.now(timezone.utc))))

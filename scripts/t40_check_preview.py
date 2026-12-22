@@ -7,8 +7,8 @@ from pathlib import Path
 from t40_teardown import prepared_runtime_ids, reviewed
 
 
-def check(manifest, pin, stage, preview, provider_nics=()):
-    run, stages = reviewed(manifest, pin)
+def check(manifest, pin, stage, preview, provider_nics=(), *, validate_manifest=reviewed):
+    run, stages = validate_manifest(manifest, pin)
     if stage not in stages or preview.get("status") != "Succeeded" or preview.get("error") or preview.get("potentialChanges"):
         raise ValueError("stage preview was not conclusively successful")
     expected = {entry["id"].casefold() for entry in stages[stage]}
