@@ -2,6 +2,8 @@ targetScope = 'resourceGroup'
 
 @description('Off by default. This partial foundation does not authorize a live deployment.')
 param deployApproved bool = false
+@description('Only with separately approved T41 trusted-service exception; default PDF storage remains private.')
+param stagingDeadLetterExceptionApproved bool = false
 
 @minLength(8)
 @maxLength(12)
@@ -15,6 +17,7 @@ module data '../t22-smoke/private-data.bicep' = if (deployApproved) {
     runId: runId
     expiresUtc: expiresUtc
     stagingSmoke: true
+    stagingDeadLetterExceptionApproved: stagingDeadLetterExceptionApproved
   }
 }
 

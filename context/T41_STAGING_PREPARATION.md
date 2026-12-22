@@ -61,3 +61,36 @@ storage network firewall. No public API, worker, or registry ingress is added.
   revocation and dead-letter replay. A local injected fault is not proof of
   a real Azure fault. Record results honestly and independently verify
   complete cleanup before marking T41 complete.
+
+
+## Expanded provider and cleanup candidate
+
+Offline Bicep compilation covers separate S0 Speech and Document Intelligence
+accounts with key authentication off and private access, and a private Video
+Indexer account with its own Standard LRS storage and a scoped token-only
+worker role. Microsoft's [private Speech configuration](https://learn.microsoft.com/en-us/azure/ai-services/speech-service/speech-services-private-link),
+[private Video Indexer configuration](https://learn.microsoft.com/en-us/azure/azure-video-indexer/private-endpoint-how-to)
+and [2025-04-01 Video Indexer update contract](https://learn.microsoft.com/en-us/rest/api/videoindexer/accounts/update?view=rest-videoindexer-2025-04-01)
+inform the template. The Video Indexer storage and Event Grid dead-letter
+source-storage exceptions are default-deny and require separate explicit approval;
+no anonymously accessible container or shared key is configured. Do not call
+this access fully private until inside-network and outside-network tests pass.
+
+The T41 inventory adds 19 provider and 10 access entries to the T40 inventory.
+The T41 entry point enforces a minimum 90-minute cleanup reserve and exact
+extra-stage membership before any watch action. A separate default-disabled
+protected workflow requires the owner as reviewer and exact main SHA. The
+stack metadata uses the existing T40 disposable prefix for compatibility.
+Offline simulated deletion follows events, runtime, functions, access,
+providers, publisher, function storage, foundation. Existing T40 default
+stage set and behavior are unchanged. No workflow environment, OIDC identity,
+or test has been activated.
+
+This covers disposable Azure resource stacks, not arbitrary external grants
+or the GitHub App, temporary Entra consent, or external Key Vault secret
+lifecycle. Before any launch, preflight and independently verify that those
+exact temporary access records can be removed; do not assume the Azure
+stack watcher deletes external access. Provider availability, quota, actual
+cost and hosted privacy readbacks are still unverified. The local readiness
+gate rejects missing, mock, cross-run or stale observations, and requires the
+exact nine recovery-enabled function names before event activation.

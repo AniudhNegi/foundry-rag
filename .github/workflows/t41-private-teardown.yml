@@ -1,0 +1,91 @@
+name: T41 protected staging teardown
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [dispatch, arm]
+        default: dispatch
+        required: true
+      manifest:
+        type: string
+        required: true
+      fingerprint:
+        type: string
+        required: true
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      github.sha == vars.T41_PRIVATE_PUBLISH_SOURCE_SHA &&
+      inputs.mode == 'dispatch' &&
+      vars.T41_PRIVATE_ARM_ENABLED == 'reviewed-staging-teardown'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    permissions:
+      actions: write
+    steps:
+      - name: Submit the exact manifest for separate review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MANIFEST: ${{ inputs.manifest }}
+          PIN: ${{ inputs.fingerprint }}
+        run: |
+          set -euo pipefail
+          [[ "$PIN" =~ ^[0-9a-f]{64}$ && ${#MANIFEST} -le 30000 ]]
+          [[ "$(gh api repos/AniudhNegi/foundry-rag/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA" ]]
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t41-private-teardown.yml/dispatches \
+            -f ref=main -f 'inputs[mode]=arm' -f "inputs[manifest]=$MANIFEST" -f "inputs[fingerprint]=$PIN"
+
+  teardown:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.run_attempt == 1 &&
+      github.sha == vars.T41_PRIVATE_PUBLISH_SOURCE_SHA &&
+      inputs.mode == 'arm' &&
+      vars.T41_PRIVATE_ARM_ENABLED == 'reviewed-staging-teardown'
+    runs-on: ubuntu-latest
+    timeout-minutes: 265
+    environment: t41-private-teardown
+    concurrency:
+      group: exact-t41-staging-teardown
+      cancel-in-progress: false
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+    env:
+      T22_TEARDOWN_CLIENT_ID: ${{ vars.T41_PRIVATE_TEARDOWN_CLIENT_ID }}
+      T22_TEARDOWN_TENANT_ID: ${{ vars.T41_PRIVATE_TENANT_ID }}
+      T41_TEARDOWN_MANIFEST: ${{ inputs.manifest }}
+      T41_TEARDOWN_PIN: ${{ inputs.fingerprint }}
+    steps:
+      - name: Verify exact owner approval before accessing Azure
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ENVIRONMENT_ID: ${{ vars.T41_PRIVATE_TEARDOWN_ENVIRONMENT_ID }}
+        run: |
+          set -euo pipefail
+          [[ "$ENVIRONMENT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
+          gh api "repos/AniudhNegi/foundry-rag/actions/runs/$GITHUB_RUN_ID/approvals" |
+            jq -e --argjson env "$ENVIRONMENT_ID" \
+              'length == 1 and .[0].state == "approved" and .[0].user.id == 69972736
+               and (.[0].environments|length) == 1 and .[0].environments[0].id == $env
+               and .[0].environments[0].name == "t41-private-teardown"' >/dev/null
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Confirm empty scope and arm independent cleanup
+        run: python scripts/t41_teardown.py arm
+      - name: Delete only reviewed staging stacks in reverse order
+        run: python scripts/t41_teardown.py watch

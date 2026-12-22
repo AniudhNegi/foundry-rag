@@ -4,6 +4,9 @@ param runId string
 param expiresUtc string
 param includeGatewaySubnet bool = false
 param stagingSmoke bool = false
+@description('T41 only: explicit approval for Event Grid managed-identity access to disposable synthetic storage.')
+param stagingDeadLetterExceptionApproved bool = false
+var allowDeadLetter = stagingSmoke && stagingDeadLetterExceptionApproved
 var region = 'uksouth'
 var resourcePrefix = stagingSmoke ? 'fdrt40' : 'fdrt22'
 var prefix = '${resourcePrefix}-${runId}'
@@ -99,7 +102,8 @@ resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
     allowBlobPublicAccess: false
     allowSharedKeyAccess: false
     supportsHttpsTrafficOnly: true
-    publicNetworkAccess: 'Disabled'
+    publicNetworkAccess: allowDeadLetter ? 'Enabled' : 'Disabled'
+    networkAcls: { defaultAction: 'Deny', bypass: allowDeadLetter ? 'AzureServices' : 'None', ipRules: [], virtualNetworkRules: [] }
   }
 }
 resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' = {

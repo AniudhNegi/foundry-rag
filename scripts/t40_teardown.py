@@ -73,14 +73,14 @@ class StagingRun(Run):
             raise ValueError("mismatched T40 ownership")
 
 
-def reviewed(manifest, pin):
+def reviewed(manifest, pin, *, stage_types=STACKS, max_resources=120):
     if set(manifest) != {"run", "stages"} or fingerprint(manifest) != pin:
         raise ValueError("wrong protected T40 manifest")
-    if set(manifest["stages"]) != set(STACKS):
+    if set(manifest["stages"]) != set(stage_types):
         raise ValueError("wrong T40 stage set")
-    stages = {k: manifest["stages"][k] for k in STACKS}
+    stages = {k: manifest["stages"][k] for k in stage_types}
     rows = [entry for stage in stages.values() for entry in stage]
-    if len(rows) > 120:
+    if len(rows) > max_resources:
         raise ValueError("unexpected T40 resource count")
     run = validate({"run": manifest["run"], "resources": rows},
                    fingerprint({"run": manifest["run"], "resources": rows}), run_type=StagingRun)
@@ -90,7 +90,7 @@ def reviewed(manifest, pin):
         for entry in entries:
             parts = entry["id"].split("/providers/")[-1].split("/")
             kind = "/".join((parts[0], *parts[1::2]))
-            if kind not in STACKS[stage]:
+            if kind not in stage_types[stage]:
                 raise ValueError("resource type not approved for this T40 stage")
     return run, stages
 
@@ -117,8 +117,8 @@ def verify_prepared_runtime(run, resource_id, evidence):
         raise ValueError("prepared runtime identity ownership does not match")
 
 
-def preflight(manifest, pin, azure, now):
-    run, stages = reviewed(manifest, pin)
+def preflight(manifest, pin, azure, now, *, validate_manifest=reviewed):
+    run, stages = validate_manifest(manifest, pin)
     if not timedelta(0) < utc(run.started) - utc(now) <= timedelta(minutes=5):
         raise ValueError("arm only within the reviewed preflight window")
     if azure.call("GET", managed_group(run), "2022-09-01") is not None:
@@ -138,8 +138,8 @@ def preflight(manifest, pin, azure, now):
             "runner": os.environ.get("GITHUB_RUN_ID", "offline")}
 
 
-def tick(manifest, pin, azure, now):
-    run, stages = reviewed(manifest, pin)
+def tick(manifest, pin, azure, now, *, validate_manifest=reviewed):
+    run, stages = validate_manifest(manifest, pin)
     if utc(now) < utc(run.cleanup):
         return "waiting"
     # The managed identities must still exist while their cross-group grants are verified.
@@ -181,11 +181,11 @@ def tick(manifest, pin, azure, now):
     return "verified-absent"
 
 
-def main():
-    receipt = Path("t40-teardown-armed.json")
-    manifest = json.loads(os.environ["T40_TEARDOWN_MANIFEST"])
-    pin = os.environ["T40_TEARDOWN_PIN"]
-    run, _ = reviewed(manifest, pin)
+def main(*, validate_manifest=reviewed, prefix="T40"):
+    receipt = Path(prefix.lower() + "-teardown-armed.json")
+    manifest = json.loads(os.environ[prefix + "_TEARDOWN_MANIFEST"])
+    pin = os.environ[prefix + "_TEARDOWN_PIN"]
+    run, _ = validate_manifest(manifest, pin)
     azure = GitHubArm()
     clock = lambda: datetime.now(timezone.utc)
     if sys.argv[1:] == ["arm"]:
@@ -193,7 +193,7 @@ def main():
         if not timedelta(0) < wait <= timedelta(minutes=20):
             raise ValueError("invalid arming slot")
         time.sleep(max(0, wait.total_seconds() - 290))
-        result = preflight(manifest, pin, azure, clock())
+        result = preflight(manifest, pin, azure, clock(), validate_manifest=validate_manifest)
         if clock() >= utc(run.started):
             raise ValueError("teardown was not armed before the test start")
         with receipt.open("x") as f:
@@ -210,14 +210,14 @@ def main():
         time.sleep(min(60, max(0, (utc(run.cleanup) - clock()).total_seconds())))
     while clock() <= utc(run.expires):
         try:
-            result = tick(manifest, pin, azure, clock())
+            result = tick(manifest, pin, azure, clock(), validate_manifest=validate_manifest)
         except Unavailable:
             result = "waiting-for-provider"
         print(json.dumps({"phase": result, "at": clock().isoformat()}), flush=True)
         if result == "verified-absent":
             return
         time.sleep(20)
-    raise RuntimeError("T40 absence was not verified by the deadline")
+    raise RuntimeError(prefix + " absence was not verified by the deadline")
 
 
 if __name__ == "__main__":
