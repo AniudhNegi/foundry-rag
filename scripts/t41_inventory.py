@@ -19,6 +19,10 @@ STAGES = {
         "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
         "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
     },
+    "github-network": {
+        "Microsoft.Network/privateEndpoints", "Microsoft.Network/privateEndpoints/privateDnsZoneGroups",
+        "Microsoft.Network/privateDnsZones", "Microsoft.Network/privateDnsZones/virtualNetworkLinks",
+    },
     "access": {
         "Microsoft.Storage/storageAccounts/blobServices/containers",
         "Microsoft.Authorization/roleAssignments", "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
@@ -35,7 +39,7 @@ def additions(run):
     prefix = run.stack
     group = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}"
     root = group + "/providers/"
-    providers, access = [], []
+    providers, github_network, access = [], [], []
     def add(rows, path, version):
         resource = path if path.startswith(root) else root + path
         rows.append({"id": resource, "apiVersion": version})
@@ -63,6 +67,9 @@ def additions(run):
         add(providers, base + "/virtualNetworkLinks/" + prefix, "2020-06-01")
     for label in ("speech", "ocr", "vi"):
         endpoint(providers, label)
+    endpoint(github_network, "github-vault")
+    vault_dns = add(github_network, "Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net", "2020-06-01")
+    add(github_network, vault_dns + "/virtualNetworkLinks/" + prefix, "2020-06-01")
     store = root + "Microsoft.Storage/storageAccounts/fdrt40" + run.run_id
     topic = root + f"Microsoft.EventGrid/systemTopics/{prefix}-blob"
     cosmos = root + f"Microsoft.DocumentDB/databaseAccounts/{prefix}"
@@ -75,7 +82,7 @@ def additions(run):
     snapshot = add(access, store + "/blobServices/default/containers/snapshots", "2023-05-01")
     role(access, snapshot, worker, blob_w)
     add(access, f"Microsoft.App/jobs/{prefix}-git-fixture", "2025-01-01")
-    return {"providers": providers, "access": access}
+    return {"providers": providers, "github-network": github_network, "access": access}
 
 
 def inventory(run, sender_principal):

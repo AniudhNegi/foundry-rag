@@ -13,6 +13,8 @@ ACCESS = {
     "temporary_entra_cleanup_armed",
     "synthetic_github_app_cleanup_armed",
     "exact_key_vault_access_cleanup_armed",
+    "vault_link_approved",
+    "external_vault_connection_cleanup_armed",
     "temporary_github_settings_cleanup_armed",
     "storage_exception_scope_approved",
     "video_storage_exception_scope_approved",

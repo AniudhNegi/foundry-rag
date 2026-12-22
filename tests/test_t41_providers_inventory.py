@@ -25,6 +25,7 @@ class TestT41Inventory(unittest.TestCase):
         self.assertEqual(list(stages), list(STAGES))
         self.assertEqual(len(stages["providers"]), 19)
         self.assertEqual(len(stages["access"]), 10)
+        self.assertEqual(len(stages["github-network"]), 4)
         self.assertGreater(list(stages).index("functions"), list(stages).index("access"))
         with self.assertRaises(ValueError):
             t40_reviewed(self.manifest, fingerprint(self.manifest))
@@ -70,6 +71,7 @@ class TestT41Providers(unittest.TestCase):
             raise unittest.SkipTest("Bicep not installed")
         root = Path(__file__).resolve().parents[1]
         cls.template = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/providers.bicep"), "--stdout"]))
+        cls.github_network = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-network.bicep"), "--stdout"]))
         cls.foundation = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t40-staging/foundation.bicep"), "--stdout"]))
 
     def test_all_provider_resources_off_and_no_public_video_or_cognitive_api(self):
@@ -86,6 +88,18 @@ class TestT41Providers(unittest.TestCase):
         self.assertEqual(storage["properties"]["networkAcls"]["defaultAction"], "Deny")
         self.assertFalse(storage["properties"]["allowSharedKeyAccess"])
         self.assertFalse(storage["properties"]["allowBlobPublicAccess"])
+
+    def test_existing_vault_private_link_creates_only_network_resources(self):
+        self.assertFalse(self.github_network["parameters"]["deployApproved"]["defaultValue"])
+        self.assertFalse(self.github_network["parameters"]["vaultLinkApproved"]["defaultValue"])
+        for row in self.github_network["resources"]:
+            self.assertEqual(row["condition"], "[variables('enabled')]")
+            self.assertTrue(row["type"].startswith("Microsoft.Network/"))
+        endpoint = next(r for r in self.github_network["resources"] if r["type"] == "Microsoft.Network/privateEndpoints")
+        destination = endpoint["properties"]["privateLinkServiceConnections"][0]["properties"]
+        self.assertEqual(destination["groupIds"], ["vault"])
+        self.assertIn("rag_foundry_test", destination["privateLinkServiceId"])
+        self.assertIn("fdr-github-9c5ce900", destination["privateLinkServiceId"])
 
     def test_source_exception_default_off_and_deny_by_default(self):
         self.assertFalse(self.foundation["parameters"]["stagingDeadLetterExceptionApproved"]["defaultValue"])

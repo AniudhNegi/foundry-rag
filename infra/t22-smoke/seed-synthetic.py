@@ -1,6 +1,7 @@
 """Seed only the disposable T22 index and one synthetic collection grant."""
 
 import argparse
+from hashlib import sha256
 import json
 import os
 import re
@@ -51,6 +52,27 @@ def seed(settings, *, request=_request, provider=container_apps_token_provider):
     if int(subject.replace("-", ""), 16) == 0:
         raise ValueError("expected a test user object ID")
 
+    recovery = settings.get("SMOKE_T41_RECOVERY_ENABLED", "0")
+    raw_git = settings.get("SMOKE_T41_GITHUB_PIN", "")
+    pin_hash = settings.get("SMOKE_T41_GITHUB_PIN_SHA256", "")
+    if recovery not in ("0", "1") or ((recovery == "1" or raw_git or pin_hash) and stage != "t40"):
+        raise ValueError("T41 controls require an explicit disposable stage")
+    extra = []
+    if raw_git or pin_hash:
+        if len(raw_git) > 2048 or not re.fullmatch(r"[a-f0-9]{64}", pin_hash) or sha256(raw_git.encode()).hexdigest() != pin_hash:
+            raise ValueError("expected the separately reviewed Git fixture pin")
+        from foundry_rag.github_snapshot import SnapshotPin
+        from foundry_rag.github_webhook import mapping_records, _object
+        from foundry_rag.repository_entitlements import grant_record
+        pin = SnapshotPin(**json.loads(raw_git, object_pairs_hook=_object))
+        if (pin.tenant != tenant or pin.collection != COLLECTION or pin.policy != COLLECTION
+                or pin.branch != "main" or pin.account != 69972736 or pin.repository == 1499772511
+                or pin.epoch != 1 or str(pin.app) != settings.get("SMOKE_T41_GITHUB_APP_ID")):
+            raise ValueError("Git fixture outside the approved synthetic scope")
+        extra.extend(mapping_records(pin.app, pin.installation, pin.repository, pin.account,
+                                     tenant, COLLECTION, COLLECTION, "main", pin.epoch))
+        extra.append(grant_record(pin, subject))
+
     schema = index_schema(COLLECTION, 1536)
     url = f"{search}/indexes/{COLLECTION}?api-version={_API}"
     search_token = provider(settings, resource="https://search.azure.com")
@@ -65,14 +87,19 @@ def seed(settings, *, request=_request, provider=container_apps_token_provider):
 
     access = CosmosSourceAccess(cosmos, provider(settings, resource="https://cosmos.azure.com"), request=request)
     store = CosmosIngressStore(access)
-    for purpose in ("reader", "uploader"):
+    purposes = ("reader", "uploader", "operator") if recovery == "1" else ("reader", "uploader")
+    for purpose in purposes:
         key = digest(purpose, tenant, COLLECTION, subject)
         grant = {"id": key, "sourceKey": key, "tenant": tenant, "collection": COLLECTION,
                  "subject": subject, "policies": [COLLECTION]}
         actual = store.create("sources", grant)
         if not _contains(actual, grant):
             raise RuntimeError("conflicting synthetic source grant")
-    return {"status": "seeded", "index": COLLECTION, "access_records": 2}
+    for grant in extra:
+        actual = store.create("sources", grant)
+        if not _contains(actual, grant):
+            raise RuntimeError("conflicting synthetic Git fixture control record")
+    return {"status": "seeded", "index": COLLECTION, "access_records": len(purposes) + len(extra)}
 
 
 def main():

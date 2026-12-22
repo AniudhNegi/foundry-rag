@@ -77,6 +77,32 @@ class SeedTests(unittest.TestCase):
             self.seed()
         self.assertEqual(grant["policies"], ["different"])
 
+    def test_t41_exact_operator_and_synthetic_git_grants(self):
+        from hashlib import sha256
+        from foundry_rag.github_snapshot import SnapshotPin
+        from foundry_rag.repository_entitlements import grant_record
+        pin = SnapshotPin(100, 200, 300, 69972736, SETTINGS["ENTRA_TENANT_ID"],
+                          "synthetic-t22", "synthetic-t22", 1, "main", "1"*40)
+        from dataclasses import asdict
+        raw = json.dumps(asdict(pin))
+        settings = SETTINGS | {"SMOKE_STAGE":"t40", "SMOKE_RUN_ID":"mockt41x",
+            "FOUNDRY_SEARCH_ENDPOINT":"https://fdrt40-mockt41x.search.windows.net",
+            "FOUNDRY_COSMOS_ENDPOINT":"https://fdrt40-mockt41x.documents.azure.com",
+            "SMOKE_T41_RECOVERY_ENABLED":"1", "SMOKE_T41_GITHUB_APP_ID":"100",
+            "SMOKE_T41_GITHUB_PIN":raw, "SMOKE_T41_GITHUB_PIN_SHA256":sha256(raw.encode()).hexdigest()}
+        result = self.seed(settings)
+        self.assertEqual(result["access_records"], 6)
+        self.assertIn(grant_record(pin, SETTINGS["SMOKE_SUBJECT_ID"])["id"], self.fixture.rows)
+        self.assertEqual(self.seed(settings), result)
+
+    def test_t41_rejects_wrong_pin_before_data_plane(self):
+        settings = SETTINGS | {"SMOKE_T41_RECOVERY_ENABLED":"1",
+                                "SMOKE_T41_GITHUB_PIN":"{}", "SMOKE_T41_GITHUB_PIN_SHA256":"a"*64}
+        with self.assertRaises(ValueError):
+            self.seed(settings)
+        self.assertEqual(self.fixture.scopes, [])
+        self.assertEqual(self.fixture.rows, {})
+
     def test_unexpected_service_is_rejected_before_request_or_token(self):
         with self.assertRaises(ValueError):
             self.seed(SETTINGS | {"FOUNDRY_SEARCH_ENDPOINT": "https://other.search.windows.net"})

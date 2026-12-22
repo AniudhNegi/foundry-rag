@@ -76,13 +76,13 @@ source-storage exceptions are default-deny and require separate explicit approva
 no anonymously accessible container or shared key is configured. Do not call
 this access fully private until inside-network and outside-network tests pass.
 
-The T41 inventory adds 19 provider and 10 access entries to the T40 inventory.
+The T41 inventory adds 19 provider, four GitHub network and 10 access entries to the T40 inventory.
 The T41 entry point enforces a minimum 90-minute cleanup reserve and exact
 extra-stage membership before any watch action. A separate default-disabled
 protected workflow requires the owner as reviewer and exact main SHA. The
 stack metadata uses the existing T40 disposable prefix for compatibility.
 Offline simulated deletion follows events, runtime, functions, access,
-providers, publisher, function storage, foundation. Existing T40 default
+GitHub network, providers, publisher, function storage, foundation. Existing T40 default
 stage set and behavior are unchanged. No workflow environment, OIDC identity,
 or test has been activated.
 
@@ -115,3 +115,27 @@ dead-letter delivery is mandatory, not simulated success. Controlled
 Azure fault injection is distinct from a naturally occurring provider error.
 This validator checks supplied evidence structure; the operator must obtain
 authentic readbacks. Neither it nor an offline unit test is live acceptance.
+
+
+## Exact synthetic seed and project vault connectivity
+
+The existing project's Key Vault public access is disabled. T41 must not
+enable that public path or read any existing secret as a setup shortcut.
+The default-off GitHub network stage adds one temporary private endpoint,
+one DNS zone, its virtual-network link and DNS-zone group. The owner must
+separately approve the link, scoped temporary secret-reader grants for the
+two test identities, and exact external connection/grant cleanup. The
+temporary endpoint is removed before the base network. The independent T41 watcher also checks the remote vault connection list,
+verifies exact secret-scoped temporary reader grants belong to this run
+before removal, and confirms their absence. It never reads a secret and
+does not delete arbitrary vault connections or grants. A separate temporary
+GitHub App key/consent/secret lifecycle still needs documented cleanup;
+the stack watcher does not claim that deletion.
+
+The bootstrap remains PDF-only by default. The opt-in recovery profile
+adds one operator grant for the same test subject. An exact separately
+hash-pinned GitHub fixture record adds only the installation, selected
+repository and reader entitlement in the disposable collection before
+the authorized browser reserves the pinned snapshot job. The original
+Foundry repository is rejected as a synthetic fixture target. No actual
+GitHub fixture repository or App credential was created by these tests.

@@ -117,7 +117,7 @@ def verify_prepared_runtime(run, resource_id, evidence):
         raise ValueError("prepared runtime identity ownership does not match")
 
 
-def preflight(manifest, pin, azure, now, *, validate_manifest=reviewed):
+def preflight(manifest, pin, azure, now, *, validate_manifest=reviewed, extra_preflight=None):
     run, stages = validate_manifest(manifest, pin)
     if not timedelta(0) < utc(run.started) - utc(now) <= timedelta(minutes=5):
         raise ValueError("arm only within the reviewed preflight window")
@@ -133,18 +133,22 @@ def preflight(manifest, pin, azure, now, *, validate_manifest=reviewed):
             elif current is not None:
                 raise ValueError("reviewed T40 resource already exists")
     assert_absent(run, azure)
+    if extra_preflight is not None:
+        extra_preflight(run, azure)
     verify_permissions(run, [r for entries in stages.values() for r in entries], azure)
     return {"manifest_sha256": pin, "run_id": run.run_id, "cleanup": run.cleanup, "expires": run.expires,
             "runner": os.environ.get("GITHUB_RUN_ID", "offline")}
 
 
-def tick(manifest, pin, azure, now, *, validate_manifest=reviewed):
+def tick(manifest, pin, azure, now, *, validate_manifest=reviewed, extra_remove=None, extra_absent=None):
     run, stages = validate_manifest(manifest, pin)
     if utc(now) < utc(run.cleanup):
         return "waiting"
     # The managed identities must still exist while their cross-group grants are verified.
     if remove_owned(run, azure):
         return "removing-foundry-grants"
+    if extra_remove is not None and extra_remove(run, azure):
+        return "removing-extra-grants"
     for stage, entries in reversed(list(stages.items())):
         scope = stage_stack(run, stage)
         stack = azure.call("GET", scope, "2024-03-01")
@@ -178,10 +182,12 @@ def tick(manifest, pin, azure, now, *, validate_manifest=reviewed):
         return f"deleting-{stage}"
     if azure.call("GET", managed_group(run), "2022-09-01") is not None:
         raise Unavailable("Azure-managed infrastructure group not gone")
+    if extra_absent is not None:
+        extra_absent(run, azure)
     return "verified-absent"
 
 
-def main(*, validate_manifest=reviewed, prefix="T40"):
+def main(*, validate_manifest=reviewed, prefix="T40", extra_preflight=None, extra_remove=None, extra_absent=None):
     receipt = Path(prefix.lower() + "-teardown-armed.json")
     manifest = json.loads(os.environ[prefix + "_TEARDOWN_MANIFEST"])
     pin = os.environ[prefix + "_TEARDOWN_PIN"]
@@ -193,7 +199,7 @@ def main(*, validate_manifest=reviewed, prefix="T40"):
         if not timedelta(0) < wait <= timedelta(minutes=20):
             raise ValueError("invalid arming slot")
         time.sleep(max(0, wait.total_seconds() - 290))
-        result = preflight(manifest, pin, azure, clock(), validate_manifest=validate_manifest)
+        result = preflight(manifest, pin, azure, clock(), validate_manifest=validate_manifest, extra_preflight=extra_preflight)
         if clock() >= utc(run.started):
             raise ValueError("teardown was not armed before the test start")
         with receipt.open("x") as f:
@@ -210,7 +216,7 @@ def main(*, validate_manifest=reviewed, prefix="T40"):
         time.sleep(min(60, max(0, (utc(run.cleanup) - clock()).total_seconds())))
     while clock() <= utc(run.expires):
         try:
-            result = tick(manifest, pin, azure, clock(), validate_manifest=validate_manifest)
+            result = tick(manifest, pin, azure, clock(), validate_manifest=validate_manifest, extra_remove=extra_remove, extra_absent=extra_absent)
         except Unavailable:
             result = "waiting-for-provider"
         print(json.dumps({"phase": result, "at": clock().isoformat()}), flush=True)

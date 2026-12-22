@@ -18,6 +18,9 @@ param githubEnabled bool = false
 param stagingAccessVerified bool = false
 param githubAppId string = ''
 param githubAppPemRef string = ''
+@description('Exact owner-reviewed synthetic repository metadata; not an App credential.')
+param githubFixturePin string = ''
+param githubFixturePinSha256 string = ''
 var pipelineVersion = privateBlobFormats == 'pdf' ? 'synthetic-t40-v1' : privateBlobFormats == 'pdf,txt' ? 'synthetic-t41-text-v1' : 'synthetic-t41-media-v1'
 param entraApiClientId string
 param entraTestClientId string
@@ -34,7 +37,7 @@ param rerankerDigest string
 @maxLength(71)
 param workerDigest string
 
-var startable = deployApproved && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:') && (!contains(privateBlobFormats, 'wav') || privateProvidersVerified) && ((!recoveryEnabled && !githubEnabled) || stagingAccessVerified) && (!githubEnabled || (!empty(githubAppId) && !empty(githubAppPemRef)))
+var startable = deployApproved && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:') && (!contains(privateBlobFormats, 'wav') || privateProvidersVerified) && ((!recoveryEnabled && !githubEnabled) || stagingAccessVerified) && (!githubEnabled || (!empty(githubAppId) && !empty(githubAppPemRef) && !empty(githubFixturePin) && length(githubFixturePinSha256) == 64))
 var prefix = 'fdrt40-${runId}'
 var imageHost = 'fdrt40${runId}.azurecr.io'
 var tenant = subscription().tenantId
@@ -169,7 +172,13 @@ resource bootstrap 'Microsoft.App/jobs@2025-01-01' = if (startable) {
           { name: 'SMOKE_STAGE', value: 't40' }
           { name: 'SMOKE_SUBJECT_ID', value: seedSubjectId }
           { name: 'ENTRA_TENANT_ID', value: tenant }
-        ])
+        ], recoveryEnabled ? [
+          { name: 'SMOKE_T41_RECOVERY_ENABLED', value: '1' }
+        ] : [], githubEnabled ? [
+          { name: 'SMOKE_T41_GITHUB_APP_ID', value: githubAppId }
+          { name: 'SMOKE_T41_GITHUB_PIN', value: githubFixturePin }
+          { name: 'SMOKE_T41_GITHUB_PIN_SHA256', value: githubFixturePinSha256 }
+        ] : [])
       }]
     }
   }
