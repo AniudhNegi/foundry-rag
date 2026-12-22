@@ -77,13 +77,14 @@ class StagingConsole(ConsoleConnection):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("--run", "--api-host", "--tenant", "--client", "--audience"):
+    for name in ("--run", "--api-host", "--tenant", "--client", "--audience", "--upload-cutoff", "--upload-receipt"):
         parser.add_argument(name, required=True)
     args = parser.parse_args()
     StagingConsole(args.run, args.api_host)
     connect = lambda: StagingConsole(args.run, args.api_host)
     with make_server("127.0.0.1", 8765, app(
         args.tenant, args.client, args.audience, connect, synthetic_fixture=make_pdf(EXPECTED_TEXT),
+        synthetic_cutoff=datetime.fromisoformat(args.upload_cutoff), synthetic_receipt=args.upload_receipt,
     ), server_class=LocalServer, handler_class=QuietHandler) as server:
         server.serve_forever()
 

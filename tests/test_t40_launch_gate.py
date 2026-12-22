@@ -14,7 +14,8 @@ class TestT40LaunchGate(unittest.TestCase):
     def setUp(self):
         start = datetime(2026, 12, 20, 6, tzinfo=timezone.utc)
         self.now = start + timedelta(minutes=2)
-        self.run = StagingRun.new("synthetic40", start, "a" * 32, start + timedelta(hours=2))
+        self.run = StagingRun.new("synthetic40", start, "a" * 32, start + timedelta(hours=2),
+                                  cleanup_after=timedelta(hours=2))
         self.manifest = inventory(self.run, "5b55257f-3868-4b63-a7b0-e395df4dca09")
         self.pin = fingerprint(self.manifest)
         self.commit = "1" * 40
@@ -24,7 +25,8 @@ class TestT40LaunchGate(unittest.TestCase):
             "ci": {"name": "Foundry CI", "head_sha": self.commit, "head_repository": repo,
                    "status": "completed", "conclusion": "success"},
             "cost": {"currency": "INR", "observed_at": start.isoformat(),
-                     "posted": "909.51", "additional_reserve": "500"},
+                     "posted": "909.51", "additional_reserve": "500",
+                     "estimated_run_total": "950", "prior_tax_reserve": "300"},
             "preview": {"commit": self.commit, "manifest_sha256": self.pin,
                         "observed_at": start.isoformat(), "result": {"status": "Succeeded", "changes": [
                             {"resourceId": row["id"],
@@ -48,7 +50,7 @@ class TestT40LaunchGate(unittest.TestCase):
         self.assertEqual(self.gate()["cleanup_run"], 123)
 
     def test_rejects_budget_or_stale_posted_amount(self):
-        self.evidence["cost"]["posted"] = "3000.01"
+        self.evidence["cost"]["posted"] = "3200.01"
         with self.assertRaisesRegex(ValueError, "budget is insufficient"):
             self.gate()
         self.evidence["cost"]["observed_at"] = (self.now - timedelta(minutes=31)).isoformat()
@@ -58,6 +60,27 @@ class TestT40LaunchGate(unittest.TestCase):
     def test_rejects_an_unarmed_or_different_run(self):
         self.evidence["armed"]["manifest_sha256"] = "b" * 64
         with self.assertRaisesRegex(ValueError, "arming receipt"):
+            self.gate()
+
+    def test_prior_taxes_and_full_allowance_must_fit_project_cap(self):
+        self.evidence["cost"].update(posted="2000", additional_reserve="1500",
+                                     prior_tax_reserve="500")
+        self.gate()
+        self.evidence["cost"]["prior_tax_reserve"] = "500.01"
+        with self.assertRaisesRegex(ValueError, "budget is insufficient"):
+            self.gate()
+
+    def test_rejects_estimate_above_new_allowance(self):
+        self.evidence["cost"]["estimated_run_total"] = "1000.01"
+        with self.assertRaisesRegex(ValueError, "approved allowance"):
+            self.gate()
+
+    def test_rejects_old_cleanup_window(self):
+        self.manifest["run"]["cleanup"] = (
+            datetime.fromisoformat(self.run.started) + timedelta(hours=2, minutes=1)
+        ).isoformat()
+        self.pin = fingerprint(self.manifest)
+        with self.assertRaisesRegex(ValueError, "two hours"):
             self.gate()
 
     def test_rejects_a_human_started_teardown(self):

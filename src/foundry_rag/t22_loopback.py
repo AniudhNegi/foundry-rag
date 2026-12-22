@@ -1,6 +1,9 @@
 """Serve the synthetic browser on localhost and relay authorized synthetic T22 API routes."""
 
 import argparse
+from datetime import datetime, timezone
+from pathlib import Path
+import os
 import hashlib
 import http.client
 import ipaddress
@@ -53,10 +56,18 @@ def reply(start, status, body=b"", kind="application/json"):
     return [body]
 
 
-def app(tenant, client, audience, connect=None, *, synthetic_fixture=None):
+def app(tenant, client, audience, connect=None, *, synthetic_fixture=None, synthetic_cutoff=None, synthetic_receipt=None):
     tenant, client, audience = map(guid, (tenant, client, audience))
     source = files(__package__)
     fixture_pin = None if synthetic_fixture is None else hashlib.sha256(synthetic_fixture).digest()
+    guarded = synthetic_cutoff is not None or synthetic_receipt is not None
+    if guarded:
+        if (fixture_pin is None or synthetic_cutoff is None or synthetic_cutoff.tzinfo is None
+                or synthetic_receipt is None or connect is None):
+            raise ValueError("Guarded synthetic uploads require a fixture, cutoff, receipt and connection")
+        synthetic_receipt = Path(synthetic_receipt)
+        if not synthetic_receipt.is_absolute():
+            raise ValueError("Expected an absolute upload receipt path")
     signin = source.joinpath("t22_signin.js").read_bytes()
     flow = source.joinpath("foundry_flow.js").read_bytes()
     html = _HTML.replace(
@@ -88,6 +99,28 @@ def app(tenant, client, audience, connect=None, *, synthetic_fixture=None):
             b"Synthetic T22 test. Use only the generated test PDF.",
             b'Synthetic T40 staging test. Use the <a href="/synthetic-fixture.pdf" download>generated PDF</a>.',
         )
+    if guarded:
+        html = html.replace(b'<label>PDF <input type="file" id="file" accept=".pdf,application/pdf"></label>\n', b"")
+        html = html.replace(b'>Upload PDF</button>', b'>Upload built-in synthetic PDF</button>')
+        original = b'    const file = el("file").files[0];'
+        assert flow.count(original) == 1
+        flow = flow.replace(original, b"""
+    const response = await fetch("/synthetic-fixture.pdf", {credentials: "omit", redirect: "error", cache: "no-store"});
+    if (!response.ok || response.headers.get("Content-Type") !== "application/pdf") {
+        throw new Error("Generated synthetic PDF unavailable.");
+    }
+    const blob = await response.blob();
+    const file = new File([blob], "synthetic-fixture.pdf", {type: "application/pdf"});
+""")
+        flow = flow.replace(b'let readySource = null;', b'let readySource = null;\nlet syntheticUploadAttempted = false;')
+        flow = flow.replace(b'el("upload").addEventListener("click", () => run(async () => {',
+                            b'el("upload").addEventListener("click", () => run(async () => {\n'
+                            b'    if (syntheticUploadAttempted) throw new Error("Upload already attempted. Check status; do not retry.");\n'
+                            b'    if (!window.foundryGetAccessToken?.()) throw new Error("Sign in to Entra before uploading.");\n'
+                            b'    syntheticUploadAttempted = true;')
+        flow = flow.replace(b'if (response.status === 401)', b'if (response.status === 409) throw new Error("Synthetic upload refused. Do not retry; check with the operator.");\n        if (response.status === 401)')
+        flow = flow.replace(b'el("ask").disabled = !readySource;',
+                            b'el("ask").disabled = !readySource;\n        el("upload").disabled = syntheticUploadAttempted;')
     routes = {"/": (html, "text/html; charset=utf-8"), "/auth/callback": (html, "text/html; charset=utf-8"),
               "/assets/t22-signin.js": (signin, "text/javascript; charset=utf-8"),
               "/assets/foundry-flow.js": (flow, "text/javascript; charset=utf-8")}
@@ -128,10 +161,27 @@ def app(tenant, client, audience, connect=None, *, synthetic_fixture=None):
                 return reply(start_response, "400 Bad Request", b'{"error":"incomplete test body"}')
             if path == _UPLOAD and fixture_pin is not None and hashlib.sha256(payload).digest() != fixture_pin:
                 return reply(start_response, "403 Forbidden", b'{"error":"T40 only accepts the generated test PDF"}')
+            if path == _UPLOAD and guarded:
+                if datetime.now(timezone.utc) >= synthetic_cutoff:
+                    return reply(start_response, "409 Conflict", b'{"error":"synthetic upload cutoff passed"}')
+                # Claim exactly one attempt across concurrent requests and process restarts.
+                # Do not release this claim after an ambiguous upstream response.
+                try:
+                    descriptor = os.open(synthetic_receipt, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                    with os.fdopen(descriptor, "wb") as receipt:
+                        receipt.write(fixture_pin.hex().encode("ascii"))
+                except FileExistsError:
+                    return reply(start_response, "409 Conflict", b'{"error":"synthetic upload already attempted"}')
+                except OSError:
+                    return reply(start_response, "503 Service Unavailable", b'{"error":"synthetic upload receipt unavailable"}')
+                if datetime.now(timezone.utc) >= synthetic_cutoff:
+                    return reply(start_response, "409 Conflict", b'{"error":"synthetic upload cutoff passed"}')
             headers["Content-Type"] = kind
         conn = None
         try:
             conn = connect()
+            if path == _UPLOAD and guarded and datetime.now(timezone.utc) >= synthetic_cutoff:
+                return reply(start_response, "409 Conflict", b'{"error":"synthetic upload cutoff passed"}')
             conn.request(method, path, body=payload, headers=headers)
             result = conn.getresponse()
             body = result.read(_MAX_RESPONSE + 1)

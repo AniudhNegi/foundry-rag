@@ -14,7 +14,7 @@ from t40_teardown import reviewed
 OWNER = 69972736
 REPOSITORY = 1499772511
 BUDGET = Decimal("5000")
-TEST_LIMIT = Decimal("1500")
+TEST_LIMIT = Decimal("1000")
 CHECKPOINT_AGE = timedelta(minutes=30)
 
 
@@ -45,7 +45,10 @@ def verify_cost(cost, now):
             or not timedelta(0) <= now - utc(cost["observed_at"]) <= CHECKPOINT_AGE):
         raise ValueError("refresh the scoped INR cost check before launch")
     posted, reserve = (money(cost[key]) for key in ("posted", "additional_reserve"))
-    if posted + reserve + TEST_LIMIT > BUDGET:
+    estimate, tax = (money(cost[key]) for key in ("estimated_run_total", "prior_tax_reserve"))
+    if estimate > TEST_LIMIT:
+        raise ValueError("estimated tax-inclusive run exceeds the approved allowance")
+    if posted + reserve + tax + TEST_LIMIT > BUDGET:
         raise ValueError("remaining project budget is insufficient")
     return posted
 
@@ -80,6 +83,8 @@ def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receip
 def foundation_ready(manifest, pin, commit, evidence, now):
     now = utc(now)
     run, _ = reviewed(manifest, pin)
+    if utc(run.cleanup) - utc(run.started) > timedelta(hours=2):
+        raise ValueError("cleanup must start within the approved two hours")
     verify_ci(commit, evidence["ci"])
     posted = verify_cost(evidence["cost"], now)
     preview = evidence["preview"]
