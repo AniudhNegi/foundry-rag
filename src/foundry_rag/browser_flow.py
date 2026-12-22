@@ -1,6 +1,7 @@
 """Opt-in, loopback developer UI for the protected document routes."""
 
 from importlib.resources import files
+from .private_formats import DEFAULT, check_formats
 
 _HTML = b"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
@@ -50,12 +51,21 @@ _HEADERS = [("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff")
              "connect-src 'self'; media-src blob:; base-uri 'none'; frame-ancestors 'none'")]
 
 
-def browser_flow(api, *, failures=False, snapshots=False):
+def browser_flow(api, *, failures=False, snapshots=False, private_formats=DEFAULT):
     """Mount the developer shell; API auth still controls every document request."""
+    check_formats(private_formats)
     script = files(__package__).joinpath("foundry_flow.js").read_bytes()
     html = _HTML if failures else _HTML.replace(
         b'<button type="button" id="failures" data-enabled="1">Check failures</button>\n', b"",
     ).replace(b'<div id="failure-list" aria-live="polite"></div>\n', b"")
+    if private_formats != DEFAULT:
+        audio, image, video = "wav" in private_formats, "png" in private_formats, "mp4" in private_formats
+        label = "PDF, text, WAV, PNG or MP4" if video else "PDF, text, WAV or PNG" if image else "PDF, text or WAV" if audio else "PDF or text"
+        accepted = ".pdf,application/pdf,.txt,text/plain" + (",.wav,audio/wav" if audio else "") + (",.png,image/png" if image else "") + (",.mp4,video/mp4" if video else "")
+        formats = "pdf,txt" + (",wav" if audio else "") + (",png" if image else "") + (",mp4" if video else "")
+        html = html.replace(b'<label>PDF <input type="file" id="file" accept=".pdf,application/pdf"></label>',
+                            f'<label>{label} <input type="file" id="file" data-formats="{formats}" accept="{accepted}"></label>'.encode())
+        html = html.replace(b'>Upload PDF</button>', b'>Upload document</button>')
     if snapshots:
         html = html.replace(b'</section>\n<section aria-labelledby="ask-section">', _GITHUB +
                             b'</section>\n<section aria-labelledby="ask-section">', 1)

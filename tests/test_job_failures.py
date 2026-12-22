@@ -360,3 +360,17 @@ class FailureTests(TestCase):
         self.assertEqual(self.journal.read(self.ref)['phase'], 'failed')
         with self.assertRaises(ReplayConflict): self.journal.replay(self.ref, 3)
         with self.assertRaises(ReplayConflict): self.journal.replay(self.ref, True)
+
+    def test_t41_video_pending_replay_keeps_generation_and_terminal_after_poll_budget(self):
+        clock = Clockwork(self.ref.job_id)
+        clock.get_input = self.ref.payload
+        run = tracked_orchestration(clock)
+        name, payload = next(run)
+        self.assertEqual((name, payload['generation'], payload['attempt']), ('t24_publish_pdf', 0, 0))
+        for _ in range(12):
+            wake = run.send({'state': 'provider_pending', 'retry_after': 30})
+            self.assertEqual((wake - clock.current_utc_datetime).total_seconds(), 30)
+            name, payload = run.send(None)
+            self.assertEqual((name, payload['generation'], payload['attempt']), ('t24_publish_pdf', 0, 0))
+        name, payload = run.send({'state': 'provider_pending', 'retry_after': 30})
+        self.assertEqual((name, payload['outcome']), ('t24_terminal', {'state': 'failed', 'reason': 'retry_budget'}))

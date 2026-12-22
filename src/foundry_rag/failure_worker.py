@@ -14,7 +14,8 @@ from .operations import operation
 def tracked_orchestration(context, generation=0):
     ref = PdfJobRef(**context.get_input())
     result = {"state": "failed", "reason": "retry_budget"}
-    for attempt in range(ATTEMPTS):
+    attempt = polls = 0
+    while attempt < ATTEMPTS:
         try:
             result = yield context.call_activity("t24_publish_pdf", {
                 **ref.payload(), "generation": generation, "attempt": attempt,
@@ -23,6 +24,13 @@ def tracked_orchestration(context, generation=0):
             result = {"state": "transient", "retry_after": 0}
         if isinstance(result, dict) and result.get("state") in {"failed", "ready"}:
             break
+        if isinstance(result, dict) and result.get("state") == "provider_pending":
+            if result.get("retry_after") != 30 or polls >= 12:
+                result = {"state": "failed", "reason": "retry_budget"}
+                break
+            polls += 1
+            yield context.create_timer(context.current_utc_datetime + timedelta(seconds=30))
+            continue
         if not isinstance(result, dict) or result.get("state") != "transient":
             result = {"state": "failed", "reason": "processing_failed"}
             break
@@ -38,6 +46,7 @@ def tracked_orchestration(context, generation=0):
             break
         deadline = max(deadline, datetime.fromtimestamp(not_before, timezone.utc))
         yield context.create_timer(deadline)
+        attempt += 1
     for write_attempt in range(3):
         try:
             saved = yield context.call_activity("t24_terminal", {
@@ -75,12 +84,12 @@ def traced_attempt(ref, generation, attempt, journal, process, report):
             result = process()
             state = result.get("state") if isinstance(result, dict) else None
             reason = result.get("reason") if isinstance(result, dict) else None
-            op.finish_as("ok" if state == "ready" else "retry" if state == "transient" else "failed",
+            op.finish_as("ok" if state == "ready" else "retry" if state in ("transient", "provider_pending") else "failed",
                          "throttled" if state == "transient" else reason)
             return result
     finally:
         state = result.get("state") if isinstance(result, dict) else "failed"
-        report({**span.finish("ok" if state == "ready" else "retry" if state == "transient" else "failed"),
+        report({**span.finish("ok" if state == "ready" else "retry" if state in ("transient", "provider_pending") else "failed"),
                 "replay_generation": generation, "job_key": ref.job_id})
 
 

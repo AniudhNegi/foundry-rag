@@ -9,6 +9,7 @@ from .azure_models import FoundryConfig, FoundryModels
 from .azure_search import AzureSearch, SearchConfig
 from .entra_api import EntraAccessTokens, document_app
 from .source_access import CosmosSourceAccess
+from .private_formats import admitted
 
 
 def from_settings(settings, *, reranker=None, developer_ui=False):
@@ -33,6 +34,9 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                         open_catalog=access.open_catalog, can_read=access.can_read,
                         search=search, blob=blob, models=models, reranker=reranker)
 
+    private_formats = admitted(settings)
+    if private_formats != frozenset({"pdf"}) and "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
+        raise ValueError("private text profile requires input enrollments")
     if "FOUNDRY_INPUT_ENROLLMENTS" in settings:
         from .blob_ingress import enrollments, upload_routes
         from .ingestion_worker import blob_service
@@ -41,7 +45,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                                     settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")
         reader = upload_routes(reader, writers, access, blob_service(settings),
                                enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
-                               private_pdf=developer_ui or settings.get("FOUNDRY_PRIVATE_PDF_UPLOAD") == "1")
+                               private_pdf=developer_ui or settings.get("FOUNDRY_PRIVATE_PDF_UPLOAD") == "1",
+                               private_formats=private_formats)
         if settings.get("FOUNDRY_T24_FAILURES") == "1":
             from .blob_ingress import CosmosIngressStore
             from .failure_api import failure_routes
@@ -55,7 +60,7 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
             def replay_allowed(ref):
                 return eligible(ref, store=store, access=access, blobs=service,
                                 entries=enrollments(settings["FOUNDRY_INPUT_ENROLLMENTS"]),
-                                pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                                pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=private_formats)
             reader = failure_routes(reader, readers=tokens, writers=writers, access=access,
                                     journal=FailureJournal(store), replay_allowed=replay_allowed)
     if settings.get("FOUNDRY_T27_SNAPSHOTS") == "1":
@@ -70,7 +75,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
     if developer_ui:
         from .browser_flow import browser_flow
         return browser_flow(reader, failures=settings.get("FOUNDRY_T24_FAILURES") == "1",
-                            snapshots=settings.get("FOUNDRY_T27_SNAPSHOTS") == "1")
+                            snapshots=settings.get("FOUNDRY_T27_SNAPSHOTS") == "1",
+                            private_formats=private_formats)
     return reader
 
 

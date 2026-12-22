@@ -147,7 +147,71 @@ def private_pdf_processor(settings, blobs, access, *, token_for=None):
         def checkpoints_for(source, job):
             return AzurePdfCheckpointStore(blobs, job_scope(source, job))
 
+    from .private_formats import admitted, from_name, speech_configuration, image_configuration, video_configuration
+    private_formats = admitted(settings)
+
+    speech = None
+    if "wav" in private_formats:
+        from .azure_speech import AzureSpeech
+        from .azure_audio_checkpoints import AzureAudioCheckpoints
+        from .audio_ingestion import ingest_audio
+        endpoint, provider_version, locale = speech_configuration(settings)
+        speech = AzureSpeech(endpoint, token("https://cognitiveservices.azure.com"), locale=locale)
+
+        def publish_audio(source, raw, catalog):
+            ingest_audio(source, raw, transcribe=speech.transcribe, checkpoints=AzureAudioCheckpoints(blobs),
+                         provider_version=provider_version, catalog=catalog, blob_writer=derived,
+                         search_writer=writer, embed=models.embed, expected_revision=catalog.revision())
+
+    ocr = None
+    if "png" in private_formats:
+        from .azure_document_ocr import AzureDocumentOCR
+        from .azure_audio_checkpoints import AzureImageCheckpoints
+        from .image_ingestion import checkpointed_visual, ingest_image
+        endpoint, vision_deployment, vision_version = image_configuration(settings)
+        checkpoints = AzureImageCheckpoints(blobs)
+        ocr = AzureDocumentOCR(endpoint, token("https://cognitiveservices.azure.com"), checkpoints)
+
+        def publish_image(source, raw, catalog):
+            scope = digest(source.key, source.access_policy_id)
+            ingest_image(source, raw, ocr=lambda data: ocr.read(data, source_scope=scope),
+                         describe=lambda data: checkpointed_visual(source, data,
+                             provider=lambda image: models.describe_image(image, deployment=vision_deployment),
+                             provider_version=vision_version, checkpoints=checkpoints),
+                         ocr_version="prebuilt-read-2024-11-30", visual_version=vision_version,
+                         catalog=catalog, blob_writer=derived, search_writer=writer,
+                         embed=models.embed, expected_revision=catalog.revision())
+
+    video_indexer = None
+    if "mp4" in private_formats:
+        from .azure_video_indexer import AzureVideoIndexer, timeline_chunks
+        from .azure_audio_checkpoints import AzureVideoCheckpoints
+        resource, account, location, video_version = video_configuration(settings)
+        video_indexer = AzureVideoIndexer(resource, account, location, token("https://management.azure.com"),
+                                          AzureVideoCheckpoints(blobs))
+
+        def publish_video(source, raw, catalog):
+            with operation("extract", version=source.key):
+                video_id, payload = video_indexer.read(raw, source_scope=digest(source.key, source.access_policy_id))
+                chunks = timeline_chunks(source, payload, video_id, video_version)
+            if not chunks:
+                raise ValueError("video has no bounded timeline evidence")
+            publish(source, chunks, catalog)
+
     def processor(entry, job):
+        modality = from_name(job["name"], private_formats, prefix=entry.prefix)
+        if modality is Modality.TEXT:
+            from .private_blob_ingestion import publish_uploaded_text
+            return publish_uploaded_text(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish)
+        if modality is Modality.AUDIO and speech is not None:
+            from .private_blob_ingestion import publish_uploaded_audio
+            return publish_uploaded_audio(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish_audio)
+        if modality is Modality.IMAGE and ocr is not None:
+            from .private_blob_ingestion import publish_uploaded_image
+            return publish_uploaded_image(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish_image)
+        if modality is Modality.VIDEO and video_indexer is not None:
+            from .private_blob_ingestion import publish_uploaded_video
+            return publish_uploaded_video(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish_video)
         return publish_uploaded_pdf(job, entry, blobs=blobs, catalog_for=catalog_for, publish=publish,
                                     checkpoints_for=checkpoints_for)
 

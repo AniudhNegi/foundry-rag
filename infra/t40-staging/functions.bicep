@@ -6,6 +6,9 @@ param deployApproved bool = false
 param runId string
 param expiresUtc string
 param foundryName string
+@allowed(['pdf', 'pdf,txt'])
+@description('Default PDF-only. Enable reviewed T41 UTF-8 Blob path explicitly and match both API and worker.')
+param privateBlobFormats string = 'pdf'
 
 var prefix = 'fdrt40-${runId}'
 var suffix = environment().suffixes.storage
@@ -67,6 +70,7 @@ resource durable 'Microsoft.Web/sites@2024-04-01' = if (deployApproved) {
         { name: 'FoundryServiceBus__clientId', value: worker.properties.clientId }
         { name: 'FOUNDRY_T23_DURABLE_WORKER', value: '1' }
         { name: 'FOUNDRY_CHECKPOINT_PRIVATE_PDF', value: '1' }
+        { name: 'FOUNDRY_T41_PRIVATE_BLOB_FORMATS', value: privateBlobFormats }
         { name: 'FOUNDRY_T40_QUEUE_SESSIONS', value: '1' }
         { name: 'FOUNDRY_STAGE_OPERATION_LOGS', value: '1' }
         { name: 'FOUNDRY_BLOB_ENDPOINT', value: 'https://fdrt40${runId}.blob.${suffix}' }
@@ -78,7 +82,7 @@ resource durable 'Microsoft.Web/sites@2024-04-01' = if (deployApproved) {
         { name: 'FOUNDRY_ANSWER_DEPLOYMENT', value: 'foundry-rag-answer-dev' }
         { name: 'FOUNDRY_EMBEDDING_DIMENSIONS', value: '1536' }
         { name: 'FOUNDRY_EMBEDDING_VERSION', value: 'text-embedding-3-small' }
-        { name: 'FOUNDRY_PIPELINE_VERSION', value: 'synthetic-t40-v1' }
+        { name: 'FOUNDRY_PIPELINE_VERSION', value: privateBlobFormats == 'pdf' ? 'synthetic-t40-v1' : 'synthetic-t41-text-v1' }
         { name: 'FOUNDRY_INPUT_ENROLLMENTS', value: string([
           { tenant: tenant, collection: 'synthetic-t22', prefix: 'synthetic-t22/', policy: 'synthetic-t22' }
         ]) }

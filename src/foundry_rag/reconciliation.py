@@ -1,14 +1,14 @@
 """Default-off Blob truth reconciliation with publication fencing and repeatable cleanup."""
 
 import json
-import re
 
 from azure.core.exceptions import ResourceNotFoundError
 
 from .blob_ingress import BlobDiscovery, event_location, ingestion_job_id, source_id
-from .contracts import Modality, SourceVersion, digest
+from .contracts import SourceVersion, digest
 from .cosmos_publication import CatalogError, CosmosPublicationCatalog, cosmos_headers, _ETAG
 from .durable_pdf_worker import PdfJobRef
+from .private_formats import DEFAULT, check_formats, from_name
 
 
 class ReconcileQueries:
@@ -32,12 +32,13 @@ class ReconcileQueries:
 class BlobReconciler:
     """One serialized controller; re-read Blob truth rather than ordering event timestamps."""
 
-    def __init__(self, blobs, entries, store, pipeline, queries, *, process=None, cleaner=None):
+    def __init__(self, blobs, entries, store, pipeline, queries, *, process=None, cleaner=None, private_formats=DEFAULT):
         self.blobs, self.entries, self.store = blobs, entries, store
         self.pipeline, self.queries = pipeline, queries
         self.access = store.access
         self.discovery = BlobDiscovery(blobs, entries, store, pipeline)
         self.process, self.cleaner = process, cleaner
+        self.private_formats = check_formats(private_formats)
 
     def _catalog(self, tenant, source):
         return CosmosPublicationCatalog(self.access.endpoint, tenant, source, self.access.get_token,
@@ -75,7 +76,8 @@ class BlobReconciler:
 
     def reconcile(self, tenant, collection, name):
         # Only server-owned input bindings or registered prefixes reach this method.
-        if not re.fullmatch(r"(?:[A-Za-z0-9_-]+/)+[a-f0-9]{32}\.pdf", name):
+        modality = from_name(name, self.private_formats)
+        if modality is None:
             return None
         source = source_id(self.blobs.account_name, name)
         partition = digest("source", tenant, source)
@@ -94,7 +96,7 @@ class BlobReconciler:
             if properties is not None:
                 if not properties.version_id or not properties.etag:
                     raise CatalogError("reconciliation requires versioned inputs")
-                wanted = SourceVersion(tenant, source, properties.version_id, entry.policy, Modality.PDF)
+                wanted = SourceVersion(tenant, source, properties.version_id, entry.policy, modality)
             observed = catalog.observe(wanted, properties.etag.strip('"') if properties else None,
                                        self.pipeline, revision)
             if observed is not None:
@@ -126,7 +128,7 @@ class BlobReconciler:
         if desired and desired.get("reset"):
             if self.cleaner is None:
                 raise CatalogError("index reset requires artifact cleaner")
-            reset_source = SourceVersion(tenant, source, desired["version"], desired["access_policy_id"], Modality.PDF)
+            reset_source = SourceVersion(tenant, source, desired["version"], desired["access_policy_id"], modality)
             self.cleaner.reset(catalog, reset_source)
             if not catalog.complete_reset(catalog.revision()):
                 raise CatalogError("index repair completion changed")

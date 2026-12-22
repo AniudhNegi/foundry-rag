@@ -312,6 +312,195 @@ class ReconciliationTests(TestCase):
         self.assertEqual(captured[0][1]['Cache-Control'], 'no-store')
         self.assertNotIn(b'1.29', b''.join(result))
 
+    def test_t41_text_profile_publishes_exact_lines_and_replays_under_reconciliation(self):
+        from foundry_rag.job_failures import eligible
+        from foundry_rag.private_blob_ingestion import publish_uploaded_text
+        from foundry_rag.reconciliation import BlobReconciler
+        self.name = 'manuals/' + 'b' * 32 + '.txt'
+        self.source = source_id('fixture', self.name)
+        self.partition = digest('source', 'tenant', self.source)
+        self.inputs = {'v1': b'First line\r\nDocument T score: 42\r\nThird line'}
+        profile = frozenset({'pdf', 'txt'})
+        self.controller = BlobReconciler(self.blobs, [self.entry], self.store, 'pipeline1', self.queries,
+                                          cleaner=self.cleaner, private_formats=profile)
+        self.catalog = self.controller._catalog('tenant', self.source)
+        self.query = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                                   lambda version: self.access.can_read(self.user, 'manuals', version))
+        ref, = self.controller.inventory()
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        self.assertFalse(eligible(ref, store=self.store, access=self.access, blobs=self.blobs,
+                                  entries=(self.entry,), pipeline='pipeline1'))
+        self.assertTrue(eligible(ref, store=self.store, access=self.access, blobs=self.blobs,
+                                 entries=(self.entry,), pipeline='pipeline1', private_formats=profile))
+
+        def publish(source, chunks, catalog):
+            return ingest_document(source, chunks, catalog=catalog, blob_writer=self.writer,
+                                   search_writer=self.search_writer, embed=self.models.embed,
+                                   expected_revision=catalog.revision())
+
+        kwargs = dict(blobs=self.blobs, catalog_for=lambda _: self.catalog, publish=publish)
+        self.assertEqual(publish_uploaded_text(job, self.entry, **kwargs), 'published')
+        self.assertEqual(publish_uploaded_text(job, self.entry, **kwargs), 'already_published')
+        self.controller.inventory()
+        answer = self.query.query('What is the score?')
+        claim, = answer.claims
+        self.assertIn('42', claim.quote)
+        self.assertEqual((claim.citation.source.version, claim.citation.source.modality), ('v1', Modality.TEXT))
+        self.assertEqual((claim.citation.line_start, claim.citation.line_end), (1, 3))
+        self.assertIn(b'42', self.query.resolve(claim.evidence_id).content)
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.assertFalse(eligible(ref, store=self.store, access=self.access, blobs=self.blobs,
+                                  entries=(self.entry,), pipeline='pipeline1', private_formats=profile))
+        self.assertIsNone(self.query.resolve(claim.evidence_id))
+
+    def test_t41_audio_profile_publishes_exact_wav_clip_and_reuses_version(self):
+        from foundry_rag.audio_ingestion import ingest_audio, pcm, wave_bytes
+        from foundry_rag.azure_speech import AzureSpeech
+        from foundry_rag.private_blob_ingestion import publish_uploaded_audio
+        from foundry_rag.private_formats import AUDIO
+        from foundry_rag.job_failures import eligible
+        self.name = 'manuals/' + 'c' * 32 + '.wav'
+        self.source = source_id('fixture', self.name)
+        self.partition = digest('source', 'tenant', self.source)
+        raw = wave_bytes(b'\x03\x00' * 16000)
+        self.inputs = {'v1': raw}
+        self.controller = BlobReconciler(self.blobs, [self.entry], self.store, 'pipeline1', self.queries,
+                                          cleaner=self.cleaner, private_formats=AUDIO)
+        self.catalog = self.controller._catalog('tenant', self.source)
+        self.query = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                                   lambda version: self.access.can_read(self.user, 'manuals', version))
+        ref, = self.controller.inventory()
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        self.assertTrue(eligible(ref, store=self.store, access=self.access, blobs=self.blobs,
+                                 entries=(self.entry,), pipeline='pipeline1', private_formats=AUDIO))
+        provider = Mock(return_value={'phrases': [{'text': 'Fixture spoken value forty-two',
+                                                   'offsetMilliseconds': 250, 'durationMilliseconds': 500}]})
+        speech = AzureSpeech('https://fixture.cognitiveservices.azure.com', lambda: 'synthetic', post=provider)
+        saved = {}
+        checkpoints = SimpleNamespace(load=saved.get, save=lambda key, value: saved.setdefault(key, value))
+
+        def publish(source, data, catalog):
+            self.assertEqual(data, raw)
+            return ingest_audio(source, data, transcribe=speech.transcribe, checkpoints=checkpoints,
+                                provider_version='fixture-speech', catalog=catalog, blob_writer=self.writer,
+                                search_writer=self.search_writer, embed=self.models.embed,
+                                expected_revision=catalog.revision())
+
+        kwargs = dict(blobs=self.blobs, catalog_for=lambda _: self.catalog, publish=publish)
+        with self.assertRaisesRegex(ValueError, 'version or size'):
+            publish_uploaded_audio({**job, 'etag': 'wrong'}, self.entry, **kwargs)
+        provider.assert_not_called()
+        self.assertEqual(publish_uploaded_audio(job, self.entry, **kwargs), 'published')
+        self.assertEqual(publish_uploaded_audio(job, self.entry, **kwargs), 'already_published')
+        self.controller.inventory()
+        self.assertEqual(provider.call_count, 1)
+        claim, = self.query.query('What is the spoken value?').claims
+        self.assertIn('forty-two', claim.quote)
+        self.assertEqual((claim.citation.source.version, claim.citation.source.modality), ('v1', Modality.AUDIO))
+        self.assertEqual((claim.citation.start_ms, claim.citation.end_ms), (250, 750))
+        self.assertEqual(pcm(self.query.resolve(claim.evidence_id).content), b'\x03\x00' * 8000)
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.assertIsNone(self.query.resolve(claim.evidence_id))
+        with self.assertRaisesRegex(ValueError, 'obsolete|no longer authorized'):
+            publish_uploaded_audio(job, self.entry, **kwargs)
+        self.assertEqual(provider.call_count, 1)
+
+    def test_t41_image_profile_publishes_pinned_ocr_and_visual_region(self):
+        from foundry_rag.azure_document_ocr import AzureDocumentOCR
+        from foundry_rag.image_ingestion import ImageRegions, Region, ingest_image, checkpointed_visual
+        from foundry_rag.private_blob_ingestion import publish_uploaded_image
+        from foundry_rag.private_formats import IMAGE
+        from test_image_ingestion import png
+        from test_t41_document_ocr import URL, PAYLOAD
+        self.name = 'manuals/' + 'd' * 32 + '.png'
+        self.source = source_id('fixture', self.name)
+        self.partition = digest('source', 'tenant', self.source)
+        raw = png()
+        self.inputs = {'v1': raw}
+        self.controller = BlobReconciler(self.blobs, [self.entry], self.store, 'pipeline1', self.queries,
+                                          cleaner=self.cleaner, private_formats=IMAGE)
+        self.catalog = self.controller._catalog('tenant', self.source)
+        self.query = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                                   lambda version: self.access.can_read(self.user, 'manuals', version))
+        ref, = self.controller.inventory()
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        receipts = {}
+        cache = SimpleNamespace(load=receipts.get, save=lambda key, value: receipts.setdefault(key, value))
+        wire = Mock(side_effect=[(202, {'Operation-Location': URL}, None), (200, {}, PAYLOAD)])
+        ocr = AzureDocumentOCR('https://fixture.cognitiveservices.azure.com', lambda: 'fixture', cache, wire=wire)
+        visual = Mock(return_value=ImageRegions(1000, 500, (Region('A display panel', (0., 0., 1., 1.)),)))
+
+        def publish(source, data, catalog):
+            return ingest_image(source, data, ocr=lambda image: ocr.read(image, source_scope=source.key),
+                                describe=lambda image: checkpointed_visual(source, image, provider=visual,
+                                                                          provider_version='v1', checkpoints=cache),
+                                ocr_version='read-v1', visual_version='v1', catalog=catalog, blob_writer=self.writer,
+                                search_writer=self.search_writer, embed=self.models.embed, expected_revision=catalog.revision())
+
+        kwargs = dict(blobs=self.blobs, catalog_for=lambda _: self.catalog, publish=publish)
+        self.assertEqual(publish_uploaded_image(job, self.entry, **kwargs), 'published')
+        self.assertEqual(publish_uploaded_image(job, self.entry, **kwargs), 'already_published')
+        self.controller.inventory()
+        self.assertEqual(wire.call_count, 2)
+        self.assertEqual(visual.call_count, 1)
+        self.assertEqual({json.loads(r['locator_json'])['image_provenance'] for r in self.rows.values()},
+                         {'ocr', 'visual_description'})
+        def choose(*, evidence, **kwargs):
+            found, = [r for r in evidence if 'Fixture 42' in r['untrusted_text']]
+            return [{'evidence_id': found['evidence_id'], 'quote': 'Fixture 42'}]
+        self.models.choose_quotes = choose
+        claim, = self.query.query('What is the value?').claims
+        self.assertEqual((claim.citation.source.version, claim.citation.source.modality), ('v1', Modality.IMAGE))
+        self.assertEqual((claim.citation.box, claim.citation.image_provenance), ((.1, .2, .3, .4), 'ocr'))
+        self.assertIn(b'Fixture 42', self.query.resolve(claim.evidence_id).content)
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.assertIsNone(self.query.resolve(claim.evidence_id))
+
+    def test_t41_video_profile_publishes_original_timeline_not_adjusted_offsets(self):
+        from foundry_rag.azure_video_indexer import AzureVideoIndexer, timeline_chunks
+        from foundry_rag.private_blob_ingestion import publish_uploaded_video
+        from foundry_rag.private_formats import VIDEO
+        from test_t41_video_indexer import RESOURCE, ACCOUNT, ID, PAYLOAD
+        self.name = 'manuals/' + 'e' * 32 + '.mp4'
+        self.source = source_id('fixture', self.name)
+        self.partition = digest('source', 'tenant', self.source)
+        raw = b'\0\0\0\x18ftypmp42synthetic'
+        self.inputs = {'v1': raw}
+        self.controller = BlobReconciler(self.blobs, [self.entry], self.store, 'pipeline1', self.queries,
+                                          cleaner=self.cleaner, private_formats=VIDEO)
+        self.catalog = self.controller._catalog('tenant', self.source)
+        self.query = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                                   lambda version: self.access.can_read(self.user, 'manuals', version))
+        ref, = self.controller.inventory()
+        job = self.store.lookup_job(ref.source_key, ref.job_id)
+        records = {}
+        cache = SimpleNamespace(load=records.get, save=lambda key, value: records.setdefault(key, value))
+        wire = Mock(side_effect=[(200, {'accessToken': 'edit-fixture'}), (200, {'id': ID}),
+                                 (200, {'accessToken': 'read-fixture'}), (200, PAYLOAD)])
+        provider = AzureVideoIndexer(RESOURCE, ACCOUNT, 'uksouth', lambda: 'fixture', cache, wire=wire)
+        def publish(source, data, catalog):
+            video_id, payload = provider.read(data, source_scope=source.key)
+            return ingest_document(source, timeline_chunks(source, payload, video_id, 'fixture-v1'),
+                                   catalog=catalog, blob_writer=self.writer, search_writer=self.search_writer,
+                                   embed=self.models.embed, expected_revision=catalog.revision())
+        kwargs = dict(blobs=self.blobs, catalog_for=lambda _: self.catalog, publish=publish)
+        self.assertEqual(publish_uploaded_video(job, self.entry, **kwargs), 'published')
+        self.assertEqual(publish_uploaded_video(job, self.entry, **kwargs), 'already_published')
+        self.controller.inventory()
+        self.assertEqual(wire.call_count, 4)
+        self.assertEqual({json.loads(r['locator_json'])['video_track'] for r in self.rows.values()},
+                         {'narration', 'ocr', 'scene'})
+        def choose(*, evidence, **kwargs):
+            selected, = [e for e in evidence if 'Fixture OCR 42' in e['untrusted_text']]
+            return [{'evidence_id': selected['evidence_id'], 'quote': 'Fixture OCR 42'}]
+        self.models.choose_quotes = choose
+        claim, = self.query.query('What is the score on-screen?').claims
+        self.assertEqual((claim.citation.source.version, claim.citation.source.modality), ('v1', Modality.VIDEO))
+        self.assertEqual((claim.citation.start_ms, claim.citation.end_ms, claim.citation.frame_ms), (1000, 1500, 1000))
+        self.assertIn(b'Fixture OCR 42', self.query.resolve(claim.evidence_id).content)
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.assertIsNone(self.query.resolve(claim.evidence_id))
+
     def test_t41_reindex_during_generation_cannot_return_stale_citation(self):
         from foundry_rag.operations import observe_with
         def choose_score(*, evidence, **kwargs):

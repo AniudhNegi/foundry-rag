@@ -70,3 +70,7 @@ class AzureAudioCheckpoints(_AzureMediaCheckpoints):
 
 class AzureVideoCheckpoints(_AzureMediaCheckpoints):
     directory = 'video-checkpoints/'
+
+
+class AzureImageCheckpoints(_AzureMediaCheckpoints):
+    directory = 'image-checkpoints/'

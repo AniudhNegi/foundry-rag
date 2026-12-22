@@ -8,6 +8,7 @@ from .contracts import digest, SourceState
 from .blob_ingress import source_id, ingestion_job_id
 from .cosmos_publication import CatalogError, cosmos_headers, _ETAG, _ENDPOINT
 from .durable_pdf_worker import PdfJobRef
+from .private_formats import DEFAULT, check_formats, from_name
 
 REASONS = {
     "invalid_document": "Check that the document is a supported, readable PDF.",
@@ -172,14 +173,16 @@ class FailureQuery:
         self.client.close()
 
 
-def eligible(ref, *, store, access, blobs, entries, pipeline):
+def eligible(ref, *, store, access, blobs, entries, pipeline, private_formats=DEFAULT):
     """Recheck immutable input, current policy and revocation before every replay."""
+    check_formats(private_formats)
     job = store.lookup_job(ref.source_key, ref.job_id)
     if not job or job.get("pipeline") != pipeline:
         return False
     entry = next((e for e in entries if (e.tenant, e.collection, e.policy) ==
                   (job.get("tenant"), job.get("collection"), job.get("policy"))), None)
-    if not entry or not re.fullmatch(re.escape(entry.prefix) + r"[a-f0-9]{32}\.pdf", job.get("name", "")):
+    modality = from_name(job.get("name", ""), private_formats, prefix=entry.prefix) if entry else None
+    if modality is None:
         return False
     source = source_id(blobs.account_name, job["name"])
     if (job.get("container") != "inputs" or job.get("source") != source
@@ -194,8 +197,8 @@ def eligible(ref, *, store, access, blobs, entries, pipeline):
     if catalog is None or catalog.is_revoked():
         return False
     if job.get("reconcile_epoch") is not None:
-        from .contracts import SourceVersion, Modality
-        version = SourceVersion(entry.tenant, source, job["version"], entry.policy, Modality.PDF)
+        from .contracts import SourceVersion
+        version = SourceVersion(entry.tenant, source, job["version"], entry.policy, modality)
         if not catalog.permits(version, job["reconcile_epoch"]):
             return False
     properties = blobs.get_blob_client("inputs", job["name"]).get_blob_properties()

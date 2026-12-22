@@ -149,6 +149,43 @@ class DurableWorkerTests(TestCase):
         self.assertEqual(result.exception.value, {"state": "ready"})
 
 
+    def test_speech_throttling_obeys_the_same_durable_retry_contract(self):
+        from foundry_rag.azure_speech import SpeechError
+        entry = Enrollment("tenant", "c", "fixture/", "read")
+        ref = PdfJobRef("a" * 64, "b" * 64)
+        job = {"tenant": "tenant", "collection": "c", "policy": "read", "pipeline": "v1"}
+        kwargs = {"store": SimpleNamespace(lookup_job=lambda *a: job), "entries": (entry,), "pipeline": "v1",
+                  "source_binding": lambda *a: True}
+        def retry(*_):
+            raise SpeechError("synthetic provider throttle", status=429, retry_after=12)
+        result = run_publication(ref, processor=retry, **kwargs)
+        self.assertEqual((result["state"], result["retry_after"]), ("transient", 12))
+        self.assertIn("not_before", result)
+        def deny(*_):
+            raise SpeechError("synthetic provider denied", status=403)
+        self.assertEqual(run_publication(ref, processor=deny, **kwargs), {"state": "failed", "reason": "provider_rejected"})
+
+    def test_video_poll_budget_is_separate_from_retries_and_bounded(self):
+        from foundry_rag.azure_video_indexer import VideoIndexerPending
+        entry = Enrollment("tenant", "c", "fixture/", "read")
+        ref = PdfJobRef("a" * 64, "b" * 64)
+        job = {"tenant": "tenant", "collection": "c", "policy": "read", "pipeline": "v1"}
+        def pending(*_):
+            raise VideoIndexerPending("poll", transient=True, retry_after=30)
+        result = run_publication(ref, store=SimpleNamespace(lookup_job=lambda *a: job), entries=(entry,), pipeline="v1",
+                                 source_binding=lambda *a: True, processor=pending)
+        self.assertEqual(result, {"state": "provider_pending", "retry_after": 30})
+        clock = Clockwork(ref.job_id)
+        clock.get_input = ref.payload
+        run = orchestrate_publication(clock)
+        self.assertEqual(next(run), ("t23_publish_pdf", ref.payload()))
+        for _ in range(12):
+            self.assertEqual((run.send(result) - clock.current_utc_datetime).total_seconds(), 30)
+            self.assertEqual(run.send(None), ("t23_publish_pdf", ref.payload()))
+        with self.assertRaises(StopIteration) as done:
+            run.send(result)
+        self.assertEqual(done.exception.value, {"state": "failed", "reason": "retry_budget"})
+
     def test_verified_search_visibility_lag_uses_bounded_durable_retry(self):
         from foundry_rag.publication import PublicationError, PublicationNotVisible
         ref = PdfJobRef("a" * 64, "b" * 64)

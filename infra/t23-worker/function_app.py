@@ -15,6 +15,7 @@ from foundry_rag.durable_pdf_worker import (
     PdfJobRef, dispatch, orchestrate_publication, queue_refs, run_publication,
 )
 from foundry_rag.pdf_ingestion import private_pdf_processor
+from foundry_rag.private_formats import admitted, speech_configuration, image_configuration, video_configuration
 from foundry_rag.source_access import CosmosSourceAccess
 
 if os.environ.get("FOUNDRY_T25_RECONCILE") == "1" and os.environ.get("FOUNDRY_T24_FAILURES") != "1":
@@ -33,6 +34,9 @@ def services():
     if (settings.get("FOUNDRY_T23_DURABLE_WORKER") != "1"
             or settings.get("FOUNDRY_CHECKPOINT_PRIVATE_PDF") != "1"):
         raise RuntimeError("T23 durable worker is disabled")
+    speech_configuration(settings)  # Refuse admission before queue acknowledgement if provider config is missing.
+    image_configuration(settings)
+    video_configuration(settings)
     endpoint = settings["FOUNDRY_BLOB_ENDPOINT"]
     if not _ENDPOINT.fullmatch(endpoint):
         raise ValueError("expected Azure Blob resource endpoint")
@@ -62,7 +66,7 @@ def registrations(body):
         if settings.get("FOUNDRY_T25_RECONCILE") == "1":
             return reconciliation_events(body, reconciler(blobs, access, store, token, settings, entries))
         return queue_refs(body, blobs=blobs, entries=entries, store=store,
-                          pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                          pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=admitted(settings))
 
 
 @app.service_bus_queue_trigger(arg_name="msg", queue_name="blob-ingest",
@@ -144,13 +148,13 @@ if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
 
                 def process():
                     if not eligible(ref, store=store, access=access, blobs=blobs,
-                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"]):
+                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=admitted(settings)):
                         return {"state": "failed", "reason": "job_not_enrolled"}
                     return run_publication(
                         ref, store=store, entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"],
                         source_binding=lambda job, entry: eligible(
                             ref, store=store, access=access, blobs=blobs, entries=entries,
-                            pipeline=settings["FOUNDRY_PIPELINE_VERSION"]),
+                            pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=admitted(settings)),
                         processor=private_pdf_processor(settings, blobs, access, token_for=token),
                     )
 
@@ -176,7 +180,7 @@ if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
             with services() as (blobs, access, store, _, settings, entries):
                 def allowed(ref):
                     return eligible(ref, store=store, access=access, blobs=blobs,
-                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                                    entries=entries, pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=admitted(settings))
                 await drain_replays(worker_journal(store, access), client, allowed)
         except Exception:
             raise RuntimeError("replay outbox scan not confirmed") from None
@@ -192,7 +196,7 @@ if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
                     if settings.get("FOUNDRY_T25_RECONCILE") == "1":
                         return reconciliation_events(body, reconciler(blobs, access, store, token, settings, entries))
                     return queue_refs(body, blobs=blobs, entries=entries, store=store,
-                                      pipeline=settings["FOUNDRY_PIPELINE_VERSION"])
+                                      pipeline=settings["FOUNDRY_PIPELINE_VERSION"], private_formats=admitted(settings))
                 consume_dead_letter(raw, register=register, journal=worker_journal(store, access), store=store)
         except Exception:
             raise RuntimeError("dead letter recording not confirmed") from None
@@ -209,7 +213,7 @@ def reconciler(blobs, access, store, token, settings, entries):
     search = AzureSearchPublisher(config, token("https://search.azure.com"))
     return BlobReconciler(blobs, entries, store, settings["FOUNDRY_PIPELINE_VERSION"],
                           ReconcileQueries(access.reconcile_client),
-                          cleaner=ArtifactCleaner(blobs, search, store))
+                          cleaner=ArtifactCleaner(blobs, search, store), private_formats=admitted(settings))
 
 
 def reconciliation_events(body, controller):

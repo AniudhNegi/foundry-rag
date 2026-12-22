@@ -8,6 +8,9 @@ param privateImagesVerified bool = false
 param runId string
 param expiresUtc string
 param foundryName string
+@allowed(['pdf', 'pdf,txt'])
+@description('Default PDF-only. Enable reviewed T41 UTF-8 Blob path explicitly and match both API and worker.')
+param privateBlobFormats string = 'pdf'
 param entraApiClientId string
 param entraTestClientId string
 param seedSubjectId string
@@ -101,6 +104,7 @@ resource api 'Microsoft.App/containerApps@2025-01-01' = if (startable) {
           { name: 'ENTRA_API_CLIENT_ID', value: entraApiClientId }
           { name: 'ENTRA_ALLOWED_CLIENT_IDS', value: entraTestClientId }
           { name: 'FOUNDRY_PRIVATE_PDF_UPLOAD', value: '1' }
+          { name: 'FOUNDRY_T41_PRIVATE_BLOB_FORMATS', value: privateBlobFormats }
           { name: 'FOUNDRY_STAGE_OPERATION_LOGS', value: '1' }
           { name: 'FOUNDRY_OPENAI_ENDPOINT', value: 'https://${toLower(foundryName)}.openai.azure.com' }
           { name: 'FOUNDRY_EMBEDDING_DEPLOYMENT', value: 'foundry-rag-embedding-dev' }

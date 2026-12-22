@@ -92,6 +92,8 @@ class TestT40Runtime(unittest.TestCase):
         params = template["parameters"]
         self.assertFalse(params["deployApproved"]["defaultValue"])
         self.assertFalse(params["privateImagesVerified"]["defaultValue"])
+        self.assertEqual(params["privateBlobFormats"]["defaultValue"], "pdf")
+        self.assertEqual(params["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt"])
         self.assertEqual(params["rerankerToken"]["type"], "securestring")
         self.assertEqual(len(template["resources"]), 3)
         for node in template["resources"]:
@@ -196,6 +198,8 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertIn("resourceId('Microsoft.Network/privateDnsZones'", zone_id)
         self.assertIn("variables('services')[copyIndex()]", zone_id)
         t = compile_stage("functions.bicep")
+        self.assertEqual(t["parameters"]["privateBlobFormats"]["defaultValue"], "pdf")
+        self.assertEqual(t["parameters"]["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt"])
         app = next(x for x in t["resources"] if x["type"] == "Microsoft.Web/sites")
         p = app["properties"]
         self.assertEqual(p["publicNetworkAccess"], "Disabled")
@@ -207,6 +211,8 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertEqual(fc["deployment"]["storage"]["authentication"]["type"], "UserAssignedIdentity")
         settings = json.dumps(p["siteConfig"]["appSettings"])
         self.assertIn("FOUNDRY_T40_QUEUE_SESSIONS", settings)
+        self.assertIn("FOUNDRY_T41_PRIVATE_BLOB_FORMATS", settings)
+        self.assertIn("synthetic-t41-text-v1", settings)
         self.assertIn("FoundryServiceBus__fullyQualifiedNamespace", settings)
         self.assertIn("FOUNDRY_ANSWER_DEPLOYMENT", settings)
         creds = [x for x in t["resources"] if x["type"].endswith("/basicPublishingCredentialsPolicies")]

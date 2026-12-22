@@ -45,8 +45,8 @@ async function request(path, tokenId, body, contentType = "application/json") {
     if (!response.ok) {
         if (response.status === 401) throw new Error("Token is missing, invalid, or expired.");
         if (response.status === 403) throw new Error("This session does not have access.");
-        if (response.status === 413) throw new Error("The PDF exceeds the upload limit.");
-        if (response.status === 415) throw new Error("Choose a PDF file.");
+        if (response.status === 413) throw new Error("The file exceeds the upload limit.");
+        if (response.status === 415) throw new Error(el("file")?.dataset?.formats ? "Choose an admitted file type." : "Choose a PDF file.");
         if (response.status === 404) throw new Error("Not available. The upload may still be awaiting discovery, or access may have changed.");
         if (response.status === 503 && typeof window !== "undefined" && window.foundryGetAccessToken) {
             throw new Error("The private Azure API is not ready. No document action was completed.");
@@ -94,10 +94,22 @@ el("upload").addEventListener("click", () => run(async () => {
     clear();
     readySource = null;
     const file = el("file").files[0];
-    if (!file || !/\.pdf$/i.test(file.name) || !file.size || file.size > 12 * 1024 * 1024) {
-        throw new Error("Choose a PDF up to 12 MiB.");
+    const profile = el("file")?.dataset?.formats;
+    const videoEnabled = profile === "pdf,txt,wav,png,mp4";
+    const imageEnabled = profile === "pdf,txt,wav,png" || videoEnabled;
+    const audioEnabled = profile === "pdf,txt,wav" || imageEnabled;
+    const textEnabled = profile === "pdf,txt" || audioEnabled;
+    const text = textEnabled && file && /\.txt$/i.test(file.name);
+    const wav = audioEnabled && file && /\.wav$/i.test(file.name);
+    const png = imageEnabled && file && /\.png$/i.test(file.name);
+    const mp4 = videoEnabled && file && /\.mp4$/i.test(file.name);
+    const pdf = file && /\.pdf$/i.test(file.name);
+    const limit = mp4 ? 64 * 1024 * 1024 : png ? 4 * 1024 * 1024 : wav ? 20 * 1024 * 1024 : text ? 2 * 1024 * 1024 : 12 * 1024 * 1024;
+    if (!file || (!pdf && !text && !wav && !png && !mp4) || !file.size || file.size > limit) {
+        const allowed = textEnabled ? "Choose a PDF up to 12 MiB or UTF-8 text up to 2 MiB" : "Choose a PDF up to 12 MiB";
+        throw new Error(allowed + (audioEnabled ? " or PCM WAV up to 20 MiB" : "") + (imageEnabled ? " or PNG up to 4 MiB" : "") + (videoEnabled ? " or MP4 up to 64 MiB" : "") + ".");
     }
-    const result = await request(collection() + "/uploads", "write", file, "application/pdf");
+    const result = await request(collection() + "/uploads", "write", file, mp4 ? "video/mp4" : png ? "image/png" : wav ? "audio/wav" : text ? "text/plain" : "application/pdf");
     if (!/^[a-f0-9]{64}$/.test(result.source)) throw new Error("The API did not return a valid source ID.");
     el("source").value = result.source;
     status("Uploaded. Check status to see when this source is Ready.");

@@ -57,6 +57,18 @@ async function main() {
     assert.equal(requests[0].options.headers["Content-Type"], "application/pdf");
     assert.equal(requests[0].options.body, el("file").files[0]);
     assert.equal(requests[0].options.credentials, "omit");
+    el("file").dataset = {formats: "pdf,txt"};
+    el("file").files = [{name: "synthetic.txt", size: 23}];
+    replies.push([201, {source}]);
+    await el("upload").fire();
+    const textRequest = requests.pop();
+    assert.equal(textRequest.options.headers["Content-Type"], "text/plain");
+    assert.equal(textRequest.options.body, el("file").files[0]);
+    el("file").dataset = {};
+    await el("upload").fire();
+    assert.match(el("status").textContent, /Choose a PDF/);
+    el("file").files = [{name: "synthetic.pdf", size: 42}];
+    el("source").value = source;
     replies.push([200, {status: "queued"}], [200, {status: "ready"}]);
     await el("check").fire();
     assert.equal(el("ask").disabled, true);

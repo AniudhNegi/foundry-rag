@@ -13,6 +13,7 @@ from azure.storage.blob import BlobSasPermissions, generate_blob_sas
 from .contracts import JobState, digest, require_text
 from .cosmos_publication import CatalogError, cosmos_headers
 from .entra_api import Unauthorized, guid
+from .private_formats import DEFAULT, check_formats, from_media_type, validate_body
 
 _ROUTE = re.compile(r"/v1/collections/([A-Za-z0-9_-]{1,64})/uploads")
 _EXT = re.compile(r"[a-z0-9]{1,12}")
@@ -83,8 +84,11 @@ def issue_upload(service, name):
     return service.get_blob_client("inputs", name).url + "?" + signature
 
 
-def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=False):
+def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=False, private_formats=DEFAULT):
     from .operations import operation
+    check_formats(private_formats)
+    if private_formats != DEFAULT and not private_pdf:
+        raise ValueError("private formats require the private upload route")
     def app(env, start_response):
         match = _ROUTE.fullmatch(env.get("PATH_INFO", ""))
         if not match:
@@ -107,19 +111,22 @@ def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=Fal
             size = env.get("CONTENT_LENGTH", "")
             if private_pdf:
                 media_type = env.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
-                if media_type != "application/pdf":
-                    return send("415 Unsupported Media Type", {"error": "pdf_required"})
+                media = from_media_type(media_type, private_formats)
+                if media is None:
+                    return send("415 Unsupported Media Type", {"error": "pdf_required" if private_formats == DEFAULT else "unsupported_private_type"})
+                extension, limit = media
                 if not re.fullmatch(r"[1-9][0-9]{0,7}", size):
                     raise ValueError
                 length = int(size)
-                if length > MAX_PDF_BYTES:
+                if length > limit:
                     return send("413 Content Too Large", {"error": "upload_too_large"})
                 raw = env["wsgi.input"].read(length)
-                if len(raw) != length or not raw.startswith(b"%PDF-"):
+                if len(raw) != length:
                     raise ValueError
+                validate_body(extension, raw)
                 if not access.can_upload(user, entry.collection, entry.policy):
                     return send("403 Forbidden", {"error": "upload_denied"})
-                name = f"{entry.prefix}{uuid4().hex}.pdf"
+                name = f"{entry.prefix}{uuid4().hex}.{extension}"
                 # A server-generated name, a create-only write, and no signed URL returned.
                 with operation("upload"):
                     service.get_blob_client("inputs", name).upload_blob(raw, overwrite=False)

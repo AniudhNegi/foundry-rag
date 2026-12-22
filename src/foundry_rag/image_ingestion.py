@@ -131,3 +131,30 @@ def ingest_image(source, raw, *, ocr, describe, ocr_version, visual_version,
                               ocr_version=ocr_version, visual_version=visual_version)
     return ingest_document(source, chunks, catalog=catalog, blob_writer=blob_writer,
                            search_writer=search_writer, embed=embed, expected_revision=expected_revision)
+
+
+def checkpointed_visual(source, raw, *, provider, provider_version, checkpoints):
+    """Use the first acknowledged visual result for these exact bytes/version/ACL."""
+    import json
+    from hashlib import sha256
+    width, height = png_dimensions(raw)
+    key = digest("image-visual-v1", source.key, source.access_policy_id, sha256(raw).hexdigest(), provider_version)
+    saved = checkpoints.load(key)
+    if saved is None:
+        result = provider(raw)
+        if not isinstance(result, ImageRegions) or (result.width, result.height) != (width, height):
+            raise ValueError("visual provider returned a different pixel space")
+        proposal = json.dumps({"key": key, "width": width, "height": height,
+                               "regions": [{"text": row.text, "box": row.box} for row in result.regions]},
+                              separators=(",", ":")).encode()
+        saved = checkpoints.save(key, proposal)
+    try:
+        row = json.loads(saved)
+        if (set(row) != {"key", "width", "height", "regions"} or row["key"] != key
+                or (row["width"], row["height"]) != (width, height) or not isinstance(row["regions"], list)
+                or len(row["regions"]) > MAX_REGIONS):
+            raise ValueError
+        regions = tuple(Region(item["text"], tuple(item["box"])) for item in row["regions"])
+        return ImageRegions(width, height, regions)
+    except (TypeError, KeyError, ValueError, RecursionError):
+        raise ValueError("visual checkpoint does not match the pinned image") from None

@@ -14,6 +14,10 @@ from .azure_search import SearchError
 from .blob_ingress import BlobDiscovery
 from .contracts import digest
 from .pdf_checkpoints import ATTEMPTS, retry_delay
+from .private_formats import DEFAULT, check_formats, from_name
+from .azure_speech import SpeechError
+from .azure_document_ocr import OCRError
+from .azure_video_indexer import VideoIndexerError, VideoIndexerPending
 from .provider_retry import TRANSIENT_HTTP, retry_after_seconds
 from .publication import PublicationNotVisible
 
@@ -38,8 +42,9 @@ class PdfJobRef:
         return {"source_key": self.source_key, "job_id": self.job_id}
 
 
-def queue_refs(raw, *, blobs, entries, store, pipeline):
+def queue_refs(raw, *, blobs, entries, store, pipeline, private_formats=DEFAULT):
     """Turn Entra-enrolled, version-verified Event Grid deliveries into opaque IDs."""
+    check_formats(private_formats)
     if not isinstance(raw, bytes) or not 0 < len(raw) <= 1024 * 1024:
         raise ValueError("invalid ingest delivery size")
     body = json.loads(raw)
@@ -56,7 +61,7 @@ def queue_refs(raw, *, blobs, entries, store, pipeline):
     refs = {}
 
     def register(entry, job):
-        if re.fullmatch(re.escape(entry.prefix) + r"[a-f0-9]{32}\.pdf", job["name"]):
+        if from_name(job["name"], private_formats, prefix=entry.prefix) is not None:
             ref = PdfJobRef(job["sourceKey"], job["id"])
             refs[ref.instance] = ref
 
@@ -109,7 +114,9 @@ def run_publication(ref, *, store, entries, pipeline, source_binding, processor)
             headers = error.response.headers if error.response is not None else None
             return throttled(retry_after_seconds(headers))
         return {"state": "failed", "reason": "provider_rejected"}
-    except (FoundryError, SearchError, BlobError) as error:
+    except VideoIndexerPending:
+        return {"state": "provider_pending", "retry_after": 30}
+    except (FoundryError, SearchError, BlobError, SpeechError, OCRError, VideoIndexerError) as error:
         if error.status in TRANSIENT_HTTP or error.transient:
             return throttled(error.retry_after)
         return {"state": "failed", "reason": "provider_rejected"}
@@ -123,12 +130,19 @@ def orchestrate_publication(context):
         ref = PdfJobRef(**context.get_input())
     except (ValueError, TypeError):
         return {"state": "failed", "reason": "invalid_job_reference"}
-    for attempt in range(ATTEMPTS):
+    attempt = polls = 0
+    while attempt < ATTEMPTS:
         try:
             result = yield context.call_activity("t23_publish_pdf", ref.payload())
         except Exception:
             # Worker death is retriable; the activity reuses versioned page artifacts.
             result = {"state": "transient", "retry_after": 0}
+        if isinstance(result, dict) and result.get("state") == "provider_pending":
+            if result.get("retry_after") != 30 or polls >= 12:
+                return {"state": "failed", "reason": "retry_budget"}
+            polls += 1
+            yield context.create_timer(context.current_utc_datetime + timedelta(seconds=30))
+            continue
         if not isinstance(result, dict) or result.get("state") != "transient":
             return result if isinstance(result, dict) else {"state": "failed", "reason": "invalid_result"}
         delay = retry_delay(ref.job_id, 1, attempt, result.get("retry_after"))
@@ -142,3 +156,4 @@ def orchestrate_publication(context):
                 return {"state": "failed", "reason": "invalid_retry_deadline"}
             deadline = max(deadline, datetime.fromtimestamp(seconds, tz=timezone.utc))
         yield context.create_timer(deadline)
+        attempt += 1
