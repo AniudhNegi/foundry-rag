@@ -8,9 +8,17 @@ param privateImagesVerified bool = false
 param runId string
 param expiresUtc string
 param foundryName string
-@allowed(['pdf', 'pdf,txt'])
+@allowed(['pdf', 'pdf,txt', 'pdf,txt,wav', 'pdf,txt,wav,png', 'pdf,txt,wav,png,mp4'])
 @description('Default PDF-only. Enable reviewed T41 UTF-8 Blob path explicitly and match both API and worker.')
 param privateBlobFormats string = 'pdf'
+@description('Must be independently verified for the exact selected media profile.')
+param privateProvidersVerified bool = false
+param recoveryEnabled bool = false
+param githubEnabled bool = false
+param stagingAccessVerified bool = false
+param githubAppId string = ''
+param githubAppPemRef string = ''
+var pipelineVersion = privateBlobFormats == 'pdf' ? 'synthetic-t40-v1' : privateBlobFormats == 'pdf,txt' ? 'synthetic-t41-text-v1' : 'synthetic-t41-media-v1'
 param entraApiClientId string
 param entraTestClientId string
 param seedSubjectId string
@@ -26,7 +34,7 @@ param rerankerDigest string
 @maxLength(71)
 param workerDigest string
 
-var startable = deployApproved && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:')
+var startable = deployApproved && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:') && (!contains(privateBlobFormats, 'wav') || privateProvidersVerified) && ((!recoveryEnabled && !githubEnabled) || stagingAccessVerified) && (!githubEnabled || (!empty(githubAppId) && !empty(githubAppPemRef)))
 var prefix = 'fdrt40-${runId}'
 var imageHost = 'fdrt40${runId}.azurecr.io'
 var tenant = subscription().tenantId
@@ -105,6 +113,7 @@ resource api 'Microsoft.App/containerApps@2025-01-01' = if (startable) {
           { name: 'ENTRA_ALLOWED_CLIENT_IDS', value: entraTestClientId }
           { name: 'FOUNDRY_PRIVATE_PDF_UPLOAD', value: '1' }
           { name: 'FOUNDRY_T41_PRIVATE_BLOB_FORMATS', value: privateBlobFormats }
+          { name: 'FOUNDRY_PIPELINE_VERSION', value: pipelineVersion }
           { name: 'FOUNDRY_STAGE_OPERATION_LOGS', value: '1' }
           { name: 'FOUNDRY_OPENAI_ENDPOINT', value: 'https://${toLower(foundryName)}.openai.azure.com' }
           { name: 'FOUNDRY_EMBEDDING_DEPLOYMENT', value: 'foundry-rag-embedding-dev' }
@@ -115,7 +124,13 @@ resource api 'Microsoft.App/containerApps@2025-01-01' = if (startable) {
           ]) }
           { name: 'FOUNDRY_RERANK_ORIGIN', value: 'https://${reranker!.properties.configuration!.ingress!.fqdn!}' }
           { name: 'FOUNDRY_RERANK_TOKEN', secretRef: 'reranker-token' }
-        ])
+        ], recoveryEnabled ? [
+          { name: 'FOUNDRY_T24_FAILURES', value: '1' }
+        ] : [], githubEnabled ? [
+          { name: 'FOUNDRY_T27_SNAPSHOTS', value: '1' }
+          { name: 'FOUNDRY_GITHUB_APP_ID', value: githubAppId }
+          { name: 'FOUNDRY_GITHUB_APP_PEM_REF', value: githubAppPemRef }
+        ] : [])
       }]
     }
   }

@@ -93,7 +93,9 @@ class TestT40Runtime(unittest.TestCase):
         self.assertFalse(params["deployApproved"]["defaultValue"])
         self.assertFalse(params["privateImagesVerified"]["defaultValue"])
         self.assertEqual(params["privateBlobFormats"]["defaultValue"], "pdf")
-        self.assertEqual(params["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt"])
+        self.assertFalse(params["privateProvidersVerified"]["defaultValue"])
+        self.assertFalse(params["stagingAccessVerified"]["defaultValue"])
+        self.assertEqual(params["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt", "pdf,txt,wav", "pdf,txt,wav,png", "pdf,txt,wav,png,mp4"])
         self.assertEqual(params["rerankerToken"]["type"], "securestring")
         self.assertEqual(len(template["resources"]), 3)
         for node in template["resources"]:
@@ -199,7 +201,9 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertIn("variables('services')[copyIndex()]", zone_id)
         t = compile_stage("functions.bicep")
         self.assertEqual(t["parameters"]["privateBlobFormats"]["defaultValue"], "pdf")
-        self.assertEqual(t["parameters"]["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt"])
+        self.assertFalse(t["parameters"]["privateProvidersVerified"]["defaultValue"])
+        self.assertFalse(t["parameters"]["stagingAccessVerified"]["defaultValue"])
+        self.assertEqual(t["parameters"]["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt", "pdf,txt,wav", "pdf,txt,wav,png", "pdf,txt,wav,png,mp4"])
         app = next(x for x in t["resources"] if x["type"] == "Microsoft.Web/sites")
         p = app["properties"]
         self.assertEqual(p["publicNetworkAccess"], "Disabled")
@@ -212,7 +216,8 @@ class TestT40FunctionResources(unittest.TestCase):
         settings = json.dumps(p["siteConfig"]["appSettings"])
         self.assertIn("FOUNDRY_T40_QUEUE_SESSIONS", settings)
         self.assertIn("FOUNDRY_T41_PRIVATE_BLOB_FORMATS", settings)
-        self.assertIn("synthetic-t41-text-v1", settings)
+        self.assertIn("synthetic-t41-text-v1", json.dumps(t["variables"]))
+        self.assertIn("synthetic-t41-media-v1", json.dumps(t["variables"]))
         self.assertIn("FoundryServiceBus__fullyQualifiedNamespace", settings)
         self.assertIn("FOUNDRY_ANSWER_DEPLOYMENT", settings)
         creds = [x for x in t["resources"] if x["type"].endswith("/basicPublishingCredentialsPolicies")]
