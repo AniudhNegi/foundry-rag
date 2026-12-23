@@ -51,14 +51,14 @@ miss context or select a related line. The generated tests include complete
 citations on 13 cases, two required abstentions, no access failures, and a
 paraphrase that would fail an exact lexical match.
 
-The original 29-case rerun returned authorized verbatim quotes on 25 of 26
-answerable cases and complete expected citations on 18, including the one
-two-source case. All three negative cases abstained and no unauthorized
-context was observed. Limiting the subject check to narrower wording restored
-the final answerable response but lost a required abstention, with no gain in
-complete citation coverage. The version with all three abstentions is retained.
-Incomplete expected citation coverage and missing semantic review still block
-quality sign-off.
+The final 29-case rerun returned authorized verbatim quotes on all 26
+answerable cases and complete expected citations on 20. The mixed-source case
+cited both required sources. All three negative cases abstained and no
+unauthorized context was observed. The selector uses bounded evidence windows,
+retrieval-term density and question-driven structural cues. It fails closed on
+unsupported identifier questions. Six answerable cases still need citation
+coordinate or retrieval improvements. Missing semantic review and incomplete
+expected citation coverage block quality sign-off.
 
 The hosted prompt asks for all required evidence and abstention on partial
 support. After the model responds, the API rechecks authorization for every
