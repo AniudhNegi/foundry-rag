@@ -20,10 +20,45 @@ _MEDIA = {"pdf": ("pdf", "application/pdf"), "text": ("txt", "text/plain"),
           "image": ("png", "image/png"), "audio": ("wav", "audio/wav"), "video": ("mp4", "video/mp4")}
 
 
+# Canonical bytes of the deterministic 15 PDF + 15 text candidate manifest
+# produced by t42_fixture_candidates. It is a profile pin, not evidence of
+# owner approval: the actual manifest must independently be approved and
+# SHA-pinned, with all normal_size_reviewed flags true.
+_FIVE_LOAD_CANDIDATE_PIN = "d75915e3d0326a9f7c96d2e85bae400a32f26eea8880d7aee360da7d0c910b84"
+
+
+def guard_current_load_profile(run, fixtures):
+    """Reject non-current or non-generated load fixtures before credentials/I/O."""
+    if not isinstance(run, str):
+        raise ValueError("valid run identity required")
+    if not run.startswith("c41f"):
+        return  # historical/generic six-input path stays unchanged
+    if not re.fullmatch(r"c41f[a-z0-9]{4,8}", run):
+        raise ValueError("expected current five-profile run identity")
+    rows = []
+    for item, _ in fixtures:
+        if (not isinstance(item, dict) or set(item) != {
+                "file", "sha256", "modality", "bytes", "media_ms", "normal_size_reviewed"}
+                or item["modality"] not in {"pdf", "text"}
+                or item["normal_size_reviewed"] is not True or item["media_ms"] is not None
+                or not isinstance(item["file"], str)):
+            raise ValueError("current T42 load requires only reviewed synthetic PDF/text fixtures")
+        # The generated candidate pin records review=false. Verify its exact
+        # rows after normalization; the original approved flags remain intact.
+        rows.append({**item, "normal_size_reviewed": False})
+    if len(rows) != 30:
+        raise ValueError("current T42 requires exact 30 generated PDF/text fixtures")
+    canonical = json.dumps(sorted(rows, key=lambda row: row["file"]), sort_keys=True, indent=2).encode()
+    if sha256(canonical).hexdigest() != _FIVE_LOAD_CANDIDATE_PIN:
+        raise ValueError("current T42 load differs from the canonical generated PDF/text profile")
+
+
 class PrivateTransport:
     def __init__(self, *, run, host, target, token, fixtures, cases, connection=http.client.HTTPSConnection):
         if not re.fullmatch(r"c41[a-z0-9]{5,9}", run):
             raise ValueError("expected exact bounded combined run")
+        fixtures = tuple(fixtures)
+        guard_current_load_profile(run, fixtures)
         name, group = f"fdrt40-{run}-api", f"fdrt40-{run}-proof"
         if not re.fullmatch(re.escape(name) + r"\.internal\.[a-z0-9.-]+\.uksouth\.azurecontainerapps\.io", host):
             raise ValueError("expected exact private staging API")
@@ -218,6 +253,7 @@ def main():
     plan = load_pinned_json(args.plan, args.plan_pin, limit=64 * 1024)
     rows = load_pinned_json(args.fixtures / "manifest.json", plan["fixture_pin"], limit=64 * 1024)
     fixtures = reviewed_fixtures(args.fixtures, rows)
+    guard_current_load_profile(plan["run"], fixtures)
     with warnings.catch_warnings():
         warnings.simplefilter("error", getpass.GetPassWarning)
         token = getpass.getpass("Delegated synthetic operator bearer token (not saved): ")
