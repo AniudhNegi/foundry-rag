@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun
 from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, inventory, reviewed
-from t41_launch_gate import access_for, verify_stage
+from t41_launch_gate import access_for, verify_cost, verify_stage
 
 
 class TestT41LaunchGate(unittest.TestCase):
@@ -85,6 +85,52 @@ class TestT41LaunchGate(unittest.TestCase):
         self.evidence["approval"]["combined_tasks"] = ["T41", "T42"]
         with self.assertRaisesRegex(ValueError, "combined scope"):
             self.check()
+
+    def test_five_revised_cap_does_not_expand_run_or_reduce_reserves(self):
+        self.prepare(five=True)
+        cost = self.evidence["cost"]
+        approval = self.evidence["approval"]
+        cost.update(posted="3115.10", unsettled_reserve="1500", prior_tax_reserve="500",
+                    estimated_total_with_tax="1750.61")
+        approval.update(maximum_total_inr="2000", project_cap_inr="7500",
+                        combined_tasks=["T41", "T42", "T43"],
+                        release_profile="five-modalities-video-parked")
+        def budget():
+            return verify_cost(cost, approval, self.now, self.run, self.pin, self.commit)
+        self.assertEqual(str(budget()), "3115.10")
+        for cap in ("7000", "7501", "8000"):
+            approval["project_cap_inr"] = cap
+            with self.assertRaises(ValueError):
+                budget()
+        approval["project_cap_inr"] = "7500"
+        approval["maximum_total_inr"] = "2001"
+        with self.assertRaises(ValueError):
+            budget()
+        approval["maximum_total_inr"] = "2000"
+        for reserve, changed, restored in (("unsettled_reserve", "1499", "1500"),
+                                          ("prior_tax_reserve", "499", "500")):
+            cost[reserve] = changed
+            with self.assertRaisesRegex(ValueError, "reserves"):
+                budget()
+            cost[reserve] = restored
+        cost["posted"] = "3500.01"
+        with self.assertRaisesRegex(ValueError, "cumulative"):
+            budget()
+        cost["posted"] = "3500.00"
+        self.assertEqual(str(budget()), "3500.00")
+        approval["release_profile"] = "six-modalities"
+        with self.assertRaisesRegex(ValueError, "park video"):
+            budget()
+
+    def test_revised_cap_cannot_be_used_for_six_input_run(self):
+        self.prepare(combined=True)
+        cost, approval = self.evidence["cost"], self.evidence["approval"]
+        cost.update(posted="3115.10", unsettled_reserve="1500", prior_tax_reserve="500",
+                    estimated_total_with_tax="1750.61")
+        approval.update(maximum_total_inr="2000", project_cap_inr="7500",
+                        combined_tasks=["T41", "T42", "T43"])
+        with self.assertRaisesRegex(ValueError, "exact combined scope"):
+            verify_cost(cost, approval, self.now, self.run, self.pin, self.commit)
 
     def test_combined_expiry_never_exceeds_watchdog_and_legacy_unchanged(self):
         start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)

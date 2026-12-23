@@ -50,11 +50,22 @@ def verify_cost(cost, approval, now, run, pin, commit):
     if isinstance(run, FiveModalityStagingRun) and approval.get("release_profile") != "five-modalities-video-parked":
         raise ValueError("current release approval must explicitly park video")
     if isinstance(run, CombinedStagingRun):
+        # The owner may explicitly pin either the earlier 7,000 project cap
+        # or the revised 7,500 cap for the current five-input release only.
+        # Neither permits any increase to the per-run allowance or any change
+        # to subscription/billing settings. Historical six-input proofs stay
+        # at 7,000. The exact one-run owner approval above remains mandatory.
+        cap = money(approval.get("project_cap_inr"))
+        permitted_caps = ({Decimal("7000"), Decimal("7500")}
+                          if isinstance(run, FiveModalityStagingRun)
+                          else {Decimal("7000")})
         if (approval.get("combined_tasks") != ["T41", "T42", "T43"]
-                or money(approval.get("project_cap_inr")) != Decimal("7000")
+                or cap not in permitted_caps
                 or not Decimal(0) < allowance <= Decimal("2000")):
             raise ValueError("exact combined scope and revised owner-approved budget required")
-        cap = Decimal("7000")
+        # The revised cap cannot be used to trade away the recorded reserve.
+        if cap == Decimal("7500") and (unsettled < Decimal("1500") or prior_tax < Decimal("500")):
+            raise ValueError("revised cap requires full prior unsettled and tax reserves")
     if posted + unsettled + prior_tax + allowance > cap:
         raise ValueError("cumulative project budget would be exceeded")
     if cost.get("unposted_usage_accounted_for") is not True:

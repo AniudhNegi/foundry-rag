@@ -1,5 +1,16 @@
 # Progress and release checklist
 
+**T41–T43 staging budget-gate preparation (local only).** The owner approved a
+revised INR 7,500 project cap for the current five-input release only. The
+per-run ceiling remains INR 2,000 and the revised cap requires at least INR 1,500
+unsettled-use and INR 500 tax reserves. Historical six-input and INR 7,000
+approvals retain their previous behavior. Focused eight launch-gate tests and
+full local regression (534 tests, one skipped, zero failures) passed; no
+staging deployment or billing/subscription mutation occurred. The held
+synthetic setup was removed; actual fresh cost, exact owner release approval,
+protected cleanup, scanned package approval, live acceptance and shared
+teardown are still required.
+
 **BL-004 local CD milestone.** The protected private publisher has an opt-in
 CD mode that validates the owner-pinned authority, scanned candidate and
 rollback receipts, and exact Relay frame before requesting an Azure identity.
