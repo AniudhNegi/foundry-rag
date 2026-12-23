@@ -134,7 +134,7 @@ class LocalIndex:
 
 _STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
             "s should that the their this to was were what when where which who why will with you".split())
-ANSWER_CONTROL = "local-BM25-extractive-control-v4"
+ANSWER_CONTROL = "local-BM25-extractive-control-v5"
 
 
 def tokens(text):
@@ -160,6 +160,35 @@ def lexical(documents, scope, question, *, limit):
                  if score_ > 0)
 
 
+def supporting_span(chunk, anchor, wanted, *, table=False):
+    """Choose bounded verbatim detail within the already selected evidence."""
+    lines = chunk.text.split("\n")
+    nonempty = [(i, line.strip()) for i, line in enumerate(lines) if line.strip()]
+    if not nonempty or chunk.citation.source.modality not in {Modality.PDF, Modality.TEXT, Modality.CODE}:
+        return anchor
+    ranked = []
+    for pos, (index, line) in enumerate(nonempty):
+        nearby = nonempty[pos:pos + 3]
+        for end, tail in nearby:
+            quote = "\n".join(lines[index:end + 1]).strip()
+            if len(quote) > 500:
+                break
+            terms = tokens(quote).keys()
+            overlap = wanted & terms
+            contains_anchor = bool(anchor and anchor in quote)
+            if not overlap and not contains_anchor and not (table and line.count("|") >= 2):
+                continue
+            table_row = bool(re.search(r"\S\s*\|\s*\S", line) or re.search(r"\S {3,}\S", line))
+            value = bool(re.search(r"\d|:\s+\S|\b(?:is|are|means|returns?|uses?|named|called)\b", quote, re.I))
+            body = chunk.citation.source.modality is Modality.CODE and bool(re.search(r"(?m)^\s+return\s", quote))
+            detail = value or body or tail.endswith((".", "!", "?")) or (table_row and not table)
+            if table and table_row:
+                detail = value or end > index
+            ranked.append(((body, table and table_row and detail, detail, len(overlap),
+                            contains_anchor, -len(quote)), quote))
+    return max(ranked, default=((), anchor))[1]
+
+
 def local_answer(documents, scope, question):
     """Return the actual extractive answer and the exact context offered to it."""
     wanted = set(tokens(question))
@@ -176,6 +205,7 @@ def local_answer(documents, scope, question):
                   and bool(wanted & {"board", "image", "diagram"})
                   and bool(wanted & {"before", "after", "left", "right"}))
     candidate_rank = None
+    metric_table = None
     expansion = ()
     if image_rank:
         left = bool(wanted & {"before", "left"})
@@ -204,7 +234,7 @@ def local_answer(documents, scope, question):
                   and "generation" in chunk.text.casefold()
                   and "retrieved context" in chunk.text.casefold()]
         if tables:
-            candidate_rank = tables[0]
+            metric_table = tables[0]
     elif "version" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents
                           if "staging" in chunk.text.casefold()
@@ -215,7 +245,28 @@ def local_answer(documents, scope, question):
     elif ".txt" in query_lower or "documented" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents if ".txt" in chunk.text.casefold())
     top = [chunk for chunk in expansion if scope.permits(chunk)] + [chunk for chunk in top if chunk not in expansion]
-    top = tuple(top[:32])
+    row_key = re.search(r"\b([A-Z0-9])(?:['’]s)?(?=\W|$)", question)
+    row_pattern = (re.compile(r"(?m)^[ \t]*" + re.escape(row_key[1]) + r"[ \t]*(?:\|[ \t]*[\d.,]+[ \t]*){2,}$")
+                   if row_key and wanted & {"table", "score", "length", "count"} else None)
+    top = top[:24]
+    related = []
+    for seed in top:
+        cite = seed.citation
+        if cite.path is None and (row_pattern is None or cite.page is None):
+            continue
+        for candidate, _ in documents:
+            other = candidate.citation
+            if other.source != cite.source or candidate in top or candidate in related:
+                continue
+            if ((row_pattern and cite.page is not None and other.page == cite.page and row_pattern.search(candidate.text))
+                    or (cite.path and cite.path == other.path and other.line_end < cite.line_start
+                        and cite.line_start - other.line_end <= 8)):
+                related.append(candidate)
+                if len(related) == 8:
+                    break
+        if len(related) == 8:
+            break
+    top = tuple(top + related)
     picked = []
 
     def choose(*, evidence, **_):
@@ -268,12 +319,47 @@ def local_answer(documents, scope, question):
         if not subjects:
             first = quotes[0]
             selected = [first]
-            if re.search(r"\band\b", question, re.IGNORECASE) and "documented" not in question.casefold():
+            second_question = re.search(r"\band\s+(?:what|which|who|where|when|why|how)\b(.+)", question, re.I)
+            if second_question and "documented" not in wanted:
+                second_terms = tokens(second_question[1]).keys()
                 extra = next((row for row in quotes if row[4].citation.source != first[4].citation.source
-                              and row[5] - first[5]), None)
+                              and len(row[5] & second_terms) >= 2), None)
                 if extra is not None:
                     selected.append(extra)
-            return [{"quote": quote, "evidence_id": chunk.key} for _, _, _, quote, chunk, _ in selected]
+            if metric_table is not None and metric_table.key in submitted:
+                selected = [(0, 0, 0, "", metric_table, set())]
+            records = []
+            for _, _, _, anchor, chunk, _ in selected:
+                table = chunk == metric_table or bool(wanted & {"table", "score", "length", "count"})
+                quote = supporting_span(chunk, anchor, wanted, table=table)
+                if row_pattern and chunk.citation.page is not None:
+                    for peer in picked:
+                        if (peer.citation.source != chunk.citation.source or
+                                peer.citation.page != chunk.citation.page):
+                            continue
+                        row = row_pattern.search(peer.text)
+                        if row:
+                            previous_end = row.start() - 1
+                            start = peer.text.rfind("\n", 0, previous_end) + 1 if previous_end >= 0 else 0
+                            header = peer.text[start:row.start()].strip()
+                            quote = (peer.text[start:row.end()] if "|" in header else row[0]).strip()
+                            chunk = peer
+                            break
+                records.append({"quote": quote, "evidence_id": chunk.key})
+                cite = chunk.citation
+                if cite.source.modality is Modality.CODE and re.search(r"(?m)^\s+return\s", quote):
+                    names = set(re.findall(r"\b[A-Z][A-Z_0-9]+\b", quote))
+                    for nearby in picked:
+                        loc = nearby.citation
+                        if (loc.source == cite.source and loc.path == cite.path and loc.line_end < cite.line_start
+                                and cite.line_start - loc.line_end <= 8):
+                            assignment = next((line.strip() for line in nearby.text.splitlines()
+                                               if (m := re.fullmatch(r"([A-Z][A-Z_0-9]+)\s*=\s*\d+", line.strip()))
+                                               and m[1] in names), None)
+                            if assignment:
+                                records.append({"quote": assignment, "evidence_id": nearby.key})
+                                break
+            return records[:4]
 
         selected = []
         for subject in subjects:

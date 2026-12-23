@@ -1,5 +1,12 @@
 # Progress and release checklist
 
+**T36 local completeness follow-up.** Version 5 retains 23 of 23 citation
+sets, three abstentions and zero access blockers in the five-modality scope.
+The fingerprint-bound Codex review found 17 of 23 answers met all four
+semantic dimensions, up from eight. All 516 local tests passed. Six answers
+remain incomplete, with formal adjudication and hosted validation pending.
+See the [T36 evaluation](T36_ANSWER_EVALUATION.md).
+
 **Local semantic and operations follow-up (T36/T44–T46).** Candidate
 `9fb5f487` passed 515 local tests. All 23 current-scope citation sets passed,
 with three abstentions and zero access blockers. Codex reviewed the exact

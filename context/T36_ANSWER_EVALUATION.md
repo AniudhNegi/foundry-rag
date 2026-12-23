@@ -92,6 +92,22 @@ from `extractive-access-v1`. It is an agent review. Formal human or hosted
 provider adjudication remains open, and no diagnostic rating is submitted
 as an authorized rubric verdict. T36 semantic acceptance remains open.
 
+Version 5 keeps 23 of 23 current-scope citation sets, all three abstentions,
+and zero access blockers. The historical suite still has 24 of 26 citation
+sets. The local selector now quotes keyed table rows with their column labels
+when present, selects bounded supporting spans, and cites nearby definitions
+when a code body references a numeric constant. All quotes still pass the
+existing authorization and provenance checks.
+
+In the new fingerprint-bound Codex review, 17 of 23 answers passed all four
+dimensions, up from 8 of 23. Groundedness was 23 of 23, relevance 21 of 23,
+correctness 18 of 23 and completeness 17 of 23. Fourteen fingerprints changed.
+The six remaining incomplete answers include missing PDF values or fields,
+a text submission destination and a truncated spoken name. The mixed-source
+answer still has that audio gap despite citing both sources. These results
+describe the local extractive control. Formal adjudication and hosted model
+validation remain open.
+
 The hosted prompt asks for all required evidence and abstention on partial
 support. After the model responds, the API rechecks authorization for every
 submitted chunk, including context the model did not cite. Version 3 changes

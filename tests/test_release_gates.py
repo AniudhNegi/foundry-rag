@@ -12,6 +12,29 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseGatesTests(TestCase):
+    def test_local_table_row_and_code_dependency_keep_exact_authorized_citations(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from t34_local_eval import local_answer, tokens
+        pdf = SourceVersion("tenant", "table", "active", "read", Modality.PDF, SourceState.ACTIVE)
+        denied = SourceVersion("tenant", "restricted", "active", "deny", Modality.PDF, SourceState.ACTIVE)
+        code = SourceVersion("tenant", "repo", "a" * 40, "read", Modality.CODE, SourceState.ACTIVE)
+        heading = Chunk(Citation(pdf, page=2), 0, "Document score and length report", "pdf", "fixture")
+        row = Chunk(Citation(pdf, page=2), 1, "ID | size | value\nJ | 72 | 1.8", "pdf", "fixture")
+        hidden = Chunk(Citation(denied, page=2), 0, "Document score\nJ | 11 | 9.9", "pdf", "fixture")
+        def code_chunk(start, end, ordinal, body):
+            return Chunk(Citation(code, path="limits.py", commit=code.version, line_start=start,
+                                  line_end=end), ordinal, body, "code", "fixture")
+        assignment = code_chunk(1, 1, 0, "WINDOW_SIZE = 17")
+        function = code_chunk(3, 4, 1, "def sample_window(items):\n    return items[:WINDOW_SIZE]")
+        docs = tuple((chunk, tokens(chunk.text)) for chunk in (heading, row, hidden, assignment, function))
+        scope = Scope("tenant", (pdf, code))
+        outcome, reply = local_answer(docs, scope, "What score and length does document J receive?")
+        self.assertEqual([claim.quote for claim in reply.claims], [row.text])
+        self.assertNotIn(hidden, outcome.model_context)
+        _, reply = local_answer(docs, scope, "How many items does sample_window keep?")
+        self.assertEqual([claim.citation for claim in reply.claims], [function.citation, assignment.citation])
+        self.assertEqual(reply.claims[1].quote, assignment.text)
+
     def test_ranked_image_citation_uses_requested_side_and_authorized_region(self):
         file = ROOT / "scripts/t38_release_evidence.py"
         spec = spec_from_file_location("t38_image_fixture", file)
