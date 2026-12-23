@@ -6,7 +6,7 @@ import re
 from t22_deadline import utc
 from t40_check_preview import check
 from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
-from t41_inventory import CombinedStagingRun, reviewed
+from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, reviewed
 
 HEX = re.compile(r"[a-f0-9]{64}")
 ACCESS = {
@@ -22,6 +22,8 @@ ACCESS = {
 
 
 def access_for(run):
+    if isinstance(run, FiveModalityStagingRun):
+        return (ACCESS - {"external_vault_connection_cleanup_armed", "video_storage_exception_scope_approved"}) | {"disposable_vault_scope_approved"}
     if isinstance(run, CombinedStagingRun):
         return (ACCESS - {"external_vault_connection_cleanup_armed"}) | {"disposable_vault_scope_approved"}
     return ACCESS
@@ -44,6 +46,8 @@ def verify_cost(cost, approval, now, run, pin, commit):
     if not Decimal(0) < estimate <= allowance:
         raise ValueError("tax-inclusive estimate exceeds exact approved allowance")
     cap = BUDGET
+    if isinstance(run, FiveModalityStagingRun) and approval.get("release_profile") != "five-modalities-video-parked":
+        raise ValueError("current release approval must explicitly park video")
     if isinstance(run, CombinedStagingRun):
         if (approval.get("combined_tasks") != ["T41", "T42", "T43"]
                 or money(approval.get("project_cap_inr")) != Decimal("7000")

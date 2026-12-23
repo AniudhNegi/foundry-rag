@@ -6,6 +6,7 @@ This validator does not call a provider, simulate success or sign off production
 import re
 
 from foundry_rag.contracts import digest
+from t41_inventory import run_type_for, FiveModalityStagingRun
 
 HEX = re.compile(r"[a-f0-9]{64}")
 TRACE = re.compile(r"[a-f0-9]{32}")
@@ -111,16 +112,21 @@ def locator_ok(modality, loc, git_sha):
 
 
 def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
+    parked = run_type_for(run) is FiveModalityStagingRun
+    modalities = MODALITIES - {"video"} if parked else MODALITIES
+    formats = {FORMAT[m] for m in modalities if m in FORMAT}
+    if parked and record.get("release_profile") != "five-modalities-video-parked":
+        raise ValueError("current receipt must explicitly park video")
     if (record.get("run") != run or record.get("manifest_sha256") != manifest_pin
             or record.get("fixture_sha256") != fixture_pin or record.get("git_sha") != git_sha
             or not HEX.fullmatch(manifest_pin) or not HEX.fullmatch(fixture_pin)
             or not re.fullmatch(r"[a-f0-9]{40}", git_sha)
-            or set(fixture_hashes) != set(FORMAT.values())
+            or set(fixture_hashes) != formats
             or not all(isinstance(h, str) and HEX.fullmatch(h) for h in fixture_hashes.values())):
         raise ValueError("receipt is not bound to the reviewed synthetic inputs")
     rows = record.get("modalities", [])
-    if len(rows) != len(MODALITIES) or {r["modality"] for r in rows} != MODALITIES:
-        raise ValueError("all six modality receipts are required")
+    if len(rows) != len(modalities) or {r["modality"] for r in rows} != modalities:
+        raise ValueError("all in-scope modality receipts are required")
     observed = set()
     sources = set()
     for row in rows:
@@ -171,6 +177,18 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
         if not all(joined) or len(set(joined)) != 3 or observed.intersection(joined):
             raise ValueError("missing, ambiguous or reused runtime trace join: " + modality)
         observed.update(joined)
+    if parked:
+        exclusion = record.get("video_parked") or {}
+        if (exclusion.get("evidence_kind") != "authenticated-live-readback"
+                or exclusion.get("upload_http") not in (400, 415)
+                or exclusion.get("video_provider_count") != 0
+                or exclusion.get("video_storage_count") != 0
+                or exclusion.get("video_job_count") != 0
+                or exclusion.get("video_blob_count") != 0
+                or exclusion.get("video_event_count") != 0
+                or exclusion.get("upload_error_code") != "unsupported_video"
+                or exclusion.get("video_provider_config_absent") is not True):
+            raise ValueError("missing end-to-end negative video admission evidence")
     fault_rows = record.get("faults", {})
     if set(fault_rows) != set(FAULTS):
         raise ValueError("all staged fault and replay receipts are required")
@@ -182,7 +200,7 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
             raise ValueError("fault proof incomplete: " + name)
     if fault_rows["dead_letter_replay"]["evidence_kind"] != "azure-observed":
         raise ValueError("actual Azure dead-letter delivery required")
-    return {"run": run, "result": "live-six-modality-receipt-validated", "modalities": sorted(MODALITIES),
+    return {"run": run, "result": ("live-five-modality-receipt-validated" if parked else "live-six-modality-receipt-validated"), "modalities": sorted(modalities),
             "faults": sorted(FAULTS), "requires_independent_cleanup": True}
 
 
@@ -206,7 +224,8 @@ if __name__ == "__main__":
     if sha256(fixture).hexdigest() != args.fixture_pin:
         raise ValueError("fixture manifest hash differs from approved pin")
     row = json.loads(fixture)
-    if row.get("purpose") != "t41-generated-only" or len(row.get("files", [])) != 5:
+    parked = run_type_for(args.run) is FiveModalityStagingRun
+    if row.get("purpose") != ("t41-generated-five-modalities" if parked else "t41-generated-only") or len(row.get("files", [])) != (4 if parked else 5):
         raise ValueError("unexpected fixture manifest")
     hashes = {f["format"]: f["sha256"] for f in row["files"]}
     print(json.dumps(verify(json.loads(args.receipt.read_text()), run=args.run, manifest_pin=args.manifest_pin,

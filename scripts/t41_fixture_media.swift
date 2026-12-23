@@ -5,7 +5,7 @@ import Foundation
 
 // Generated-only fixtures for the local staging operator. No source file or camera access.
 let args = CommandLine.arguments
-precondition(args.count == 3)
+precondition(args.count == 3 || (args.count == 4 && args[3] == "image-only"))
 let root = URL(fileURLWithPath: args[1], isDirectory: true)
 let voice = URL(fileURLWithPath: args[2])
 let width = 640, height = 360
@@ -24,6 +24,8 @@ func frame(_ label: String, color: NSColor) -> CGImage {
 
 let still = NSBitmapImageRep(cgImage: frame("IMAGE MARKER: ORCHID 73", color: .systemBlue))
 try still.representation(using: .png, properties: [:])!.write(to: root.appendingPathComponent("image.png"), options: .withoutOverwriting)
+
+if args.count == 4 { exit(0) }
 
 let silent = root.appendingPathComponent("silent.mp4")
 let writer = try AVAssetWriter(outputURL: silent, fileType: .mp4)

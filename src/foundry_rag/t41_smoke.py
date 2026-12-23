@@ -24,13 +24,16 @@ _SOURCE = re.compile(_COLLECTION + r"/sources/([a-f0-9]{64})/(status|answer|cita
 _GIT = re.compile(_COLLECTION + r"/sources/github(?:/([a-f0-9]{64})(/disconnect)?)?")
 _FILES = {"document.pdf": ("pdf", "application/pdf"), "note.txt": ("txt", "text/plain"),
           "audio.wav": ("wav", "audio/wav"), "image.png": ("png", "image/png"), "video.mp4": ("mp4", "video/mp4")}
+_FIVE_FILES = {name: kind for name, kind in _FILES.items() if name != "video.mp4"}
+_FIVE_PURPOSE = "t41-generated-five-modalities"
 _SHA = re.compile(r"[a-f0-9]{64}")
 _MAX = 8 * 1024 * 1024
 _RECOVERY = "recovery.pdf"
 _RECOVERY_MAX = 64 * 1024
 
 
-def load_fixtures(directory, pin):
+def load_fixtures(directory, pin, *, video_parked=False):
+    expected = _FIVE_FILES if video_parked else _FILES
     root = Path(directory).resolve(strict=True)
     if not root.is_dir() or not _SHA.fullmatch(pin):
         raise ValueError("invalid fixture directory or pin")
@@ -41,16 +44,16 @@ def load_fixtures(directory, pin):
     if sha256(raw).hexdigest() != pin:
         raise ValueError("fixture manifest does not match approval")
     data = json.loads(raw)
-    if set(data) != {"purpose", "files"} or data["purpose"] != "t41-generated-only" or len(data["files"]) != len(_FILES):
+    if set(data) != {"purpose", "files"} or data["purpose"] != (_FIVE_PURPOSE if video_parked else "t41-generated-only") or len(data["files"]) != len(expected):
         raise ValueError("unexpected generated fixture set")
     result = {}
     for item in data["files"]:
-        if set(item) != {"file", "format", "size", "sha256"} or item["file"] not in _FILES or item["file"] in result:
+        if set(item) != {"file", "format", "size", "sha256"} or item["file"] not in expected or item["file"] in result:
             raise ValueError("unexpected fixture")
         name = item["file"]
         file = root / name
         if (not file.is_file() or file.is_symlink() or not 1 <= file.stat().st_size <= _MAX
-                or item["size"] != file.stat().st_size or item["format"] != _FILES[name][0]):
+                or item["size"] != file.stat().st_size or item["format"] != expected[name][0]):
             raise ValueError("fixture outside reviewed profile")
         content = file.read_bytes()
         if len(content) != item["size"] or sha256(content).hexdigest() != item["sha256"]:
@@ -87,14 +90,15 @@ def load_recovery(path, pin):
 
 
 def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github=None, replay=None,
-        recovery=None, clock=None):
+        recovery=None, clock=None, video_parked=False):
+    expected = _FIVE_FILES if video_parked else _FILES
     tenant, client, audience = map(guid, (tenant, client, audience))
-    if (set(fixtures) != set(_FILES) or not callable(connect) or cutoff.tzinfo is None
+    if (set(fixtures) != set(expected) or not callable(connect) or cutoff.tzinfo is None
             or not all(isinstance(v, bytes) and 1 <= len(v) <= _MAX for v in fixtures.values())):
         raise ValueError("reviewed fixtures, deadline and private connection required")
     for name, raw in fixtures.items():
-        validate_body(_FILES[name][0], raw)
-    file_types = dict(_FILES)
+        validate_body(expected[name][0], raw)
+    file_types = dict(expected)
     fixtures = dict(fixtures)
     if recovery is not None:
         fixtures[_RECOVERY] = check_recovery(recovery)
@@ -154,6 +158,8 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
     html = html.replace(b'<label>PDF <input type="file" id="file" accept=".pdf,application/pdf"></label>',
                         b'<label>Generated fixture <select id="fixture">' + options + b'</select></label>'
                         b'<input type="hidden" id="file" data-formats="pdf,txt,wav,png,mp4">')
+    if video_parked:
+        html = html.replace(b'data-formats="pdf,txt,wav,png,mp4"', b'data-formats="pdf,txt,wav,png"')
     html = html.replace(b'>Upload PDF</button>', b'>Upload selected synthetic fixture</button>')
     if github:
         html = html.replace(b'</section>\n<section aria-labelledby="ask-section">', _GITHUB + b'</section>\n<section aria-labelledby="ask-section">', 1)
@@ -172,6 +178,8 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
     if (!fixture.ok) throw new Error("Fixture unavailable.");
     const blob = await fixture.blob();
     const file = new File([blob], selected, {type: blob.type});''')
+    if video_parked:
+        flow = flow.replace(b"|video\\.mp4", b"")
     if recovery is None:
         flow = flow.replace(b"|recovery\\.pdf", b"")
     routes = {"/": (html, "text/html; charset=utf-8"), "/auth/callback": (html, "text/html; charset=utf-8"),
@@ -314,10 +322,13 @@ def main():
         scope = json.loads(raw)
         if not isinstance(scope, dict) or not scope.keys() <= {"github", "replay"}:
             parser.error("unexpected scope fields")
-    fixtures = load_fixtures(args.fixtures, args.manifest_pin)
+    # The current release namespace cannot read the historical six-modal
+    # fixture manifest or present video to the synthetic private relay.
+    video_parked = args.run.startswith("c41f")
+    fixtures = load_fixtures(args.fixtures, args.manifest_pin, video_parked=video_parked)
     connect = lambda: StagingConsole(args.run, args.api_host)
     with make_server("127.0.0.1", 8765, app(args.tenant, args.client, args.audience, connect,
-                     fixtures=fixtures, cutoff=datetime.fromisoformat(args.cutoff), receipts=args.receipts, recovery=recovery, **scope),
+                     fixtures=fixtures, cutoff=datetime.fromisoformat(args.cutoff), receipts=args.receipts, recovery=recovery, video_parked=video_parked, **scope),
                      server_class=LocalServer, handler_class=QuietHandler) as server:
         server.serve_forever()
 

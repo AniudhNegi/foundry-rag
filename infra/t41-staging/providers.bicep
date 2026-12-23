@@ -11,7 +11,7 @@ param expiresUtc string
 
 var prefix = 'fdrt40-${runId}'
 var region = 'uksouth'
-var enabled = deployApproved && videoStorageExceptionApproved
+var enabled = deployApproved && videoStorageExceptionApproved && !startsWith(runId, 'c41f')
 var tags = { purpose: 'foundry-rag-synthetic-t41', smokeRun: runId, expiresUtc: expiresUtc }
 var speechRole = 'f2dc8367-1007-4938-bd23-fe263f013447'
 var ocrRole = 'a97b65f3-24c7-4388-baec-2e87135dc908'

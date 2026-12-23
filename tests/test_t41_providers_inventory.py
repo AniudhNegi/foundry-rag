@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun, reviewed as t40_reviewed, stage_stack, tick
-from t41_inventory import inventory, reviewed, STAGES, CombinedStagingRun
+from t41_inventory import inventory, reviewed, STAGES, CombinedStagingRun, FiveModalityStagingRun
 
 
 class TestT41Inventory(unittest.TestCase):
@@ -42,6 +42,32 @@ class TestT41Inventory(unittest.TestCase):
         self.assertLessEqual(len(encoded), 40000)
         workflow = Path(__file__).resolve().parents[1] / ".github/workflows/t41-private-teardown.yml"
         self.assertIn('${#MANIFEST} -le 40000', workflow.read_text())
+
+    def test_five_release_exact_exclusions_and_cleanup_reserve(self):
+        start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+        run = FiveModalityStagingRun.new("c41f00001", start, "a" * 32, start + timedelta(hours=4))
+        sender = "5b55257f-3868-4b63-a7b0-e395df4dca09"
+        manifest = inventory(run, sender)
+        _, stages = reviewed(manifest, fingerprint(manifest))
+        self.assertEqual(len(stages["providers"]), 10)
+        self.assertEqual(sum(map(len, stages.values())), 134)
+        self.assertNotIn("VideoIndexer", json.dumps(manifest))
+        self.assertNotIn("fdrt41vi", json.dumps(manifest))
+        self.assertNotIn("videoindexer.ai", json.dumps(manifest))
+        self.assertEqual(datetime.fromisoformat(run.expires)-datetime.fromisoformat(run.cleanup), timedelta(minutes=100))
+        with self.assertRaisesRegex(ValueError, "100 minutes"):
+            FiveModalityStagingRun.new("c41f00001", start, "a" * 32, start + timedelta(hours=4),
+                                      cleanup_after=timedelta(hours=4, minutes=15))
+        with self.assertRaises(ValueError):
+            CombinedStagingRun.new("c41f00001", start, "a" * 32, start + timedelta(hours=4))
+        manifest["stages"]["providers"].append({"id": stages["providers"][0]["id"].replace("speech", "video"), "apiVersion":"2023-05-01"})
+        with self.assertRaisesRegex(ValueError, "exact inventory"):
+            reviewed(manifest, fingerprint(manifest))
+        manifest = inventory(run, sender)
+        blob = next(r for r in manifest["stages"]["foundation"] if r["id"].endswith("storageAccounts/fdrt40"+run.run_id))
+        blob["id"] = blob["id"].replace("fdrt40"+run.run_id, "fdrt41vi"+run.run_id)
+        with self.assertRaisesRegex(ValueError, "exact five-modality inventory"):
+            reviewed(manifest, fingerprint(manifest))
 
     def test_expanded_teardown_deletes_in_dependency_order(self):
         run, stages = reviewed(self.manifest, fingerprint(self.manifest))
@@ -84,6 +110,7 @@ class TestT41Providers(unittest.TestCase):
             raise unittest.SkipTest("Bicep not installed")
         root = Path(__file__).resolve().parents[1]
         cls.template = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/providers.bicep"), "--stdout"]))
+        cls.five_template = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/providers-five.bicep"), "--stdout"]))
         cls.github_network = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-network.bicep"), "--stdout"]))
         cls.foundation = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t40-staging/foundation.bicep"), "--stdout"]))
         cls.combined_vault = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-network-combined.bicep"), "--stdout"]))
@@ -119,6 +146,15 @@ class TestT41Providers(unittest.TestCase):
         self.assertEqual(storage["properties"]["networkAcls"]["defaultAction"], "Deny")
         self.assertFalse(storage["properties"]["allowSharedKeyAccess"])
         self.assertFalse(storage["properties"]["allowBlobPublicAccess"])
+
+    def test_five_provider_template_has_no_video_or_storage_resources(self):
+        self.assertFalse(self.five_template["parameters"]["deployApproved"]["defaultValue"])
+        self.assertNotIn("videoStorageExceptionApproved", self.five_template["parameters"])
+        self.assertNotIn("VideoIndexer", json.dumps(self.five_template))
+        self.assertNotIn("Storage/storageAccounts", json.dumps(self.five_template))
+        self.assertIn("startsWith(parameters('runId'), 'c41f')", self.five_template["variables"]["enabled"])
+        self.assertIn("not(startsWith(parameters('runId'), 'c41f'))", self.template["variables"]["enabled"])
+        self.assertTrue(all(row["condition"] == "[variables('enabled')]" for row in self.five_template["resources"]))
 
     def test_existing_vault_private_link_creates_only_network_resources(self):
         self.assertFalse(self.github_network["parameters"]["deployApproved"]["defaultValue"])

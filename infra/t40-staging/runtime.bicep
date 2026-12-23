@@ -37,7 +37,7 @@ param rerankerDigest string
 @maxLength(71)
 param workerDigest string
 
-var startable = deployApproved && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:') && (!contains(privateBlobFormats, 'wav') || privateProvidersVerified) && ((!recoveryEnabled && !githubEnabled) || stagingAccessVerified) && (!githubEnabled || (!empty(githubAppId) && !empty(githubAppPemRef) && !empty(githubFixturePin) && length(githubFixturePinSha256) == 64))
+var startable = deployApproved && (!startsWith(runId, 'c41f') || privateBlobFormats == 'pdf,txt,wav,png') && privateImagesVerified && startsWith(apiDigest, 'sha256:') && startsWith(rerankerDigest, 'sha256:') && startsWith(workerDigest, 'sha256:') && (!contains(privateBlobFormats, 'wav') || privateProvidersVerified) && ((!recoveryEnabled && !githubEnabled) || stagingAccessVerified) && (!githubEnabled || (!empty(githubAppId) && !empty(githubAppPemRef) && !empty(githubFixturePin) && length(githubFixturePinSha256) == 64))
 var prefix = 'fdrt40-${runId}'
 var imageHost = 'fdrt40${runId}.azurecr.io'
 var tenant = subscription().tenantId

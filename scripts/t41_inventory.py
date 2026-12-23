@@ -17,11 +17,12 @@ COMBINED_CLEANUP = timedelta(hours=4, minutes=15)
 
 
 class CombinedStagingRun(StagingRun):
+    run_pattern = r"c41(?!f)[a-z0-9]{5,9}"
     @classmethod
     def new(cls, run_id, started, watch_id, watch_at, *,
             cleanup_after=COMBINED_CLEANUP, expire_after=COMBINED_MAX):
         started, watch_at = utc(started), utc(watch_at)
-        if (not re.fullmatch(r"c41[a-z0-9]{5,9}", run_id)
+        if (not re.fullmatch(cls.run_pattern, run_id)
                 or not isinstance(cleanup_after, timedelta) or not isinstance(expire_after, timedelta)
                 or not timedelta(0) < cleanup_after <= COMBINED_CLEANUP
                 or not cleanup_after + timedelta(minutes=90) <= expire_after <= COMBINED_MAX
@@ -34,7 +35,27 @@ class CombinedStagingRun(StagingRun):
                    watch_id, watch_at.isoformat())
 
 
+class FiveModalityStagingRun(CombinedStagingRun):
+    # A separate run namespace permanently binds this release profile to its
+    # exact smaller inventory. Old c41 manifests can still be cleaned up.
+    run_pattern = r"c41f[a-z0-9]{4,8}"
+
+    @classmethod
+    def new(cls, run_id, started, watch_id, watch_at, *,
+            cleanup_after=timedelta(hours=4, minutes=5), expire_after=COMBINED_MAX):
+        # The prior real protected teardown took ~88 minutes, plus external
+        # credential cleanup. Reserve extra time rather than assuming fewer
+        # resources guarantee faster deletion.
+        if (not isinstance(cleanup_after, timedelta) or not isinstance(expire_after, timedelta)
+                or expire_after - cleanup_after < timedelta(minutes=100)):
+            raise ValueError("current five-modality run needs at least 100 minutes for protected teardown")
+        return super().new(run_id, started, watch_id, watch_at,
+                           cleanup_after=cleanup_after, expire_after=expire_after)
+
+
 def run_type_for(run_id):
+    if isinstance(run_id, str) and run_id.startswith("c41f"):
+        return FiveModalityStagingRun
     return CombinedStagingRun if isinstance(run_id, str) and run_id.startswith("c41") else StagingRun
 
 
@@ -100,19 +121,21 @@ def additions(run):
     worker = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{prefix}-worker"
     api = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{prefix}-api"
     blob_w = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
-    vstore = add(providers, "Microsoft.Storage/storageAccounts/fdrt41vi" + run.run_id, "2023-05-01")
-    video = add(providers, f"Microsoft.VideoIndexer/accounts/{prefix}-vi", "2025-04-01")
-    role(providers, vstore, video, blob_w)
-    add(providers, "Microsoft.Authorization/roleDefinitions/" + guid(group, "t41-video-token"), "2022-04-01")
-    role(providers, video, worker, "t41-video-token")
+    if not isinstance(run, FiveModalityStagingRun):
+        vstore = add(providers, "Microsoft.Storage/storageAccounts/fdrt41vi" + run.run_id, "2023-05-01")
+        video = add(providers, f"Microsoft.VideoIndexer/accounts/{prefix}-vi", "2025-04-01")
+        role(providers, vstore, video, blob_w)
+        add(providers, "Microsoft.Authorization/roleDefinitions/" + guid(group, "t41-video-token"), "2022-04-01")
+        role(providers, video, worker, "t41-video-token")
     for name, role_id in (("speech", "f2dc8367-1007-4938-bd23-fe263f013447"),
                           ("ocr", "a97b65f3-24c7-4388-baec-2e87135dc908")):
         account = add(providers, f"Microsoft.CognitiveServices/accounts/{prefix}-{name}", "2023-05-01")
         role(providers, account, worker, role_id)
-    for zone in ("privatelink.cognitiveservices.azure.com", "privatelink.api.videoindexer.ai"):
+    for zone in (("privatelink.cognitiveservices.azure.com",) if isinstance(run, FiveModalityStagingRun) else
+                 ("privatelink.cognitiveservices.azure.com", "privatelink.api.videoindexer.ai")):
         base = add(providers, "Microsoft.Network/privateDnsZones/" + zone, "2020-06-01")
         add(providers, base + "/virtualNetworkLinks/" + prefix, "2020-06-01")
-    for label in ("speech", "ocr", "vi"):
+    for label in (("speech", "ocr") if isinstance(run, FiveModalityStagingRun) else ("speech", "ocr", "vi")):
         endpoint(providers, label)
     if isinstance(run, CombinedStagingRun):
         vault = add(github_network, "Microsoft.KeyVault/vaults/fdrt41kv" + run.run_id, "2023-07-01")
@@ -170,4 +193,30 @@ def reviewed(manifest, pin):
     for stage, exact in additions(run).items():
         if {tuple(sorted(row.items())) for row in stages[stage]} != {tuple(sorted(row.items())) for row in exact}:
             raise ValueError("T41 extra stage differs from its exact inventory: " + stage)
+    if isinstance(run, FiveModalityStagingRun):
+        # The base manifest also must not hide a replacement or extra provider
+        # under another stage type. Only the Relay sender grant's opaque UUID
+        # depends on an externally approved principal; its scope/type stays exact.
+        placeholder = "00000000-0000-0000-0000-000000000000"
+        base = t40_inventory(run, placeholder, validate_manifest=lambda m, p: t40_reviewed(m, p, run_type=kind))["stages"]
+        relay = (f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
+                 f"Microsoft.Relay/namespaces/{run.stack}-relay/hybridConnections/release")
+        sender = {"id": relay + "/providers/Microsoft.Authorization/roleAssignments/" + guid(relay, placeholder, "relay-send"),
+                  "apiVersion": "2022-04-01"}
+        for stage, rows in base.items():
+            expected = {tuple(sorted(r.items())) for r in rows if r != sender}
+            actual = {tuple(sorted(r.items())) for r in stages[stage]}
+            if stage == "publisher":
+                other = actual - expected
+                if len(other) != 1 or not expected <= actual:
+                    raise ValueError("current provider manifest changed Relay scope")
+                entry = dict(next(iter(other)))
+                prefix = relay + "/providers/Microsoft.Authorization/roleAssignments/"
+                if (entry.get("apiVersion") != "2022-04-01" or not entry.get("id", "").startswith(prefix)
+                        or not re.fullmatch(r"[a-f0-9-]{36}", entry["id"][len(prefix):])):
+                    raise ValueError("current provider manifest changed Relay sender scope")
+            elif actual != expected:
+                raise ValueError("current base stage differs from exact five-modality inventory: " + stage)
+        if sum(map(len, stages.values())) != 134:
+            raise ValueError("current five-modality inventory must contain exactly 134 resources")
     return run, stages

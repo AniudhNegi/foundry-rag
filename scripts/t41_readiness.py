@@ -8,6 +8,7 @@ from datetime import timedelta
 import re
 
 from t22_deadline import utc
+from t41_inventory import run_type_for, FiveModalityStagingRun
 
 HEX = re.compile(r"[a-f0-9]{64}")
 SHA = re.compile(r"[a-f0-9]{40}")
@@ -26,6 +27,12 @@ CHECKS = {
 }
 
 
+def checks_for(run):
+    if run_type_for(run.run_id) is FiveModalityStagingRun:
+        return (CHECKS - {"private_video_indexer_verified", "video_storage_firewall_verified"}) | {"video_parked_verified"}
+    return CHECKS
+
+
 def verify(*, run, manifest_pin, commit, release_pin, fixture_pin, observations, now):
     """All checks must belong to the exact run and reviewed artifacts.
 
@@ -39,7 +46,7 @@ def verify(*, run, manifest_pin, commit, release_pin, fixture_pin, observations,
     now = utc(now)
     if expires - cleanup < timedelta(minutes=90) or not started <= now < cleanup - timedelta(minutes=15):
         raise ValueError("insufficient time for the live test and independent teardown")
-    if set(observations) != CHECKS:
+    if set(observations) != checks_for(run):
         raise ValueError("missing or unexpected T41 staging readiness checks")
     for name, row in observations.items():
         if (row.get("run") != run.run_id or row.get("manifest_sha256") != manifest_pin
@@ -56,6 +63,19 @@ def verify(*, run, manifest_pin, commit, release_pin, fixture_pin, observations,
                 raise ValueError("stale cost verification")
         elif not started <= observed <= now:
             raise ValueError("observation outside current staging window: " + name)
+    if run_type_for(run.run_id) is FiveModalityStagingRun:
+        parked = observations["video_parked_verified"]
+        if (parked.get("function_blob_formats") != "pdf,txt,wav,png"
+                or parked.get("api_blob_formats") != "pdf,txt,wav,png"
+                or parked.get("video_provider_count") != 0
+                or parked.get("video_storage_count") != 0
+                or parked.get("video_provider_config_absent") is not True
+                or parked.get("mp4_upload_http") not in (400, 415)
+                or parked.get("mp4_job_count") != 0
+                or parked.get("mp4_blob_count") != 0
+                or parked.get("mp4_event_count") != 0
+                or parked.get("mp4_error_code") != "unsupported_video"):
+            raise ValueError("current staging must demonstrate video is disabled end-to-end")
     functions = observations["function_names_verified"].get("functions")
     if not isinstance(functions, list) or len(functions) != len(FUNCTIONS) or set(functions) != FUNCTIONS:
         raise ValueError("exact recovery-enabled worker function inventory not verified")

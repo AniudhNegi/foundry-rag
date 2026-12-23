@@ -185,3 +185,25 @@ class RelayTests(TestCase):
         self.response = Response(202, b'{}')
         self.assertEqual(self.call(relay, replay_path, "POST", b'{"generation":0}')[0][0], "202 Accepted")
         self.assertEqual(self.call(relay, replay_path, "POST", b'{"generation":0}')[0][0], "409 Conflict")
+
+    def test_five_release_relay_refuses_video_manifest_and_upload_without_upstream_calls(self):
+        entries = []
+        for filename, raw in self.data.items():
+            if filename == "video.mp4":
+                continue
+            (self.root / filename).write_bytes(raw)
+            entries.append({"file": filename, "format": _FILES[filename][0], "size": len(raw), "sha256": sha256(raw).hexdigest()})
+        body = json.dumps({"purpose":"t41-generated-five-modalities", "files":entries}).encode()
+        (self.root/"manifest.json").write_bytes(body)
+        pin = sha256(body).hexdigest()
+        selected = load_fixtures(self.root, pin, video_parked=True)
+        self.assertEqual(set(selected), set(self.data)-{"video.mp4"})
+        with self.assertRaises(ValueError): load_fixtures(self.root, pin)
+        relay = app(TENANT, CLIENT, AUDIENCE, self.connection, fixtures=selected, cutoff=self.cutoff,
+                    receipts=self.root, clock=lambda: self.now, video_parked=True)
+        self.assertIn(b'data-formats="pdf,txt,wav,png"', self.call(relay, "/")[1])
+        self.assertNotIn(b'video.mp4', self.call(relay, "/")[1])
+        self.assertNotIn(b'video\\.mp4', self.call(relay, "/assets/foundry-flow.js")[1])
+        self.assertEqual(self.upload(relay, "video.mp4")[0][0], "403 Forbidden")
+        self.assertEqual(self.call(relay, "/fixtures/video.mp4")[0][0], "404 Not Found")
+        self.assertEqual(self.calls, [])

@@ -143,3 +143,25 @@ class T41ReceiptTests(unittest.TestCase):
         ids.append(ids[0])
         with self.assertRaisesRegex(ValueError, "absent from active publication"):
             self.check()
+
+    def test_five_release_requires_negative_admission_and_every_other_fault(self):
+        self.pins["run"] = self.body["run"] = "c41f00001"
+        del self.pins["fixture_hashes"]["mp4"]
+        video = self.body["modalities"].pop()
+        self.body["release_profile"] = "five-modalities-video-parked"
+        self.body["video_parked"] = {"evidence_kind": "authenticated-live-readback", "upload_http": 415,
+                                     "upload_error_code":"unsupported_video", "video_provider_count": 0,
+                                     "video_storage_count": 0, "video_blob_count": 0, "video_job_count":0,
+                                     "video_event_count": 0, "video_provider_config_absent":True}
+        self.assertEqual(self.check()["result"], "live-five-modality-receipt-validated")
+        self.body["modalities"].append(video)
+        with self.assertRaisesRegex(ValueError, "in-scope modality"):
+            self.check()
+        self.body["modalities"].pop()
+        self.body["video_parked"]["upload_error_code"] = "validation_error"
+        with self.assertRaisesRegex(ValueError, "negative video admission"):
+            self.check()
+        self.body["video_parked"]["upload_error_code"] = "unsupported_video"
+        del self.body["faults"]["dead_letter_replay"]
+        with self.assertRaisesRegex(ValueError, "fault and replay"):
+            self.check()

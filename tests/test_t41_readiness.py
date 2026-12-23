@@ -6,7 +6,8 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t40_teardown import StagingRun
-from t41_readiness import CHECKS, FUNCTIONS, verify
+from t41_readiness import CHECKS, FUNCTIONS, checks_for, verify
+from t41_inventory import FiveModalityStagingRun
 
 
 class TestT41Readiness(unittest.TestCase):
@@ -49,4 +50,27 @@ class TestT41Readiness(unittest.TestCase):
         self.records["function_names_verified"]["functions"] = sorted(FUNCTIONS)
         self.now = datetime.fromisoformat(self.run.cleanup) - timedelta(minutes=14)
         with self.assertRaisesRegex(ValueError, "insufficient time"):
+            self.check()
+
+    def test_five_readiness_requires_negative_admission_and_no_video_scope(self):
+        start = datetime.fromisoformat(self.run.started)
+        self.run = FiveModalityStagingRun.new("c41f00001", start, "a"*32, start + timedelta(hours=4))
+        self.records = {k: {**self.records["private_api_ready"], "run": self.run.run_id} for k in checks_for(self.run)}
+        self.records["function_names_verified"]["functions"] = sorted(FUNCTIONS)
+        row = self.records["video_parked_verified"]
+        row.update(function_blob_formats="pdf,txt,wav,png", api_blob_formats="pdf,txt,wav,png",
+                   video_provider_count=0, video_storage_count=0, video_provider_config_absent=True,
+                   mp4_upload_http=415, mp4_error_code="unsupported_video", mp4_job_count=0, mp4_blob_count=0,
+                   mp4_event_count=0)
+        self.assertTrue(self.check())
+        for field, value in (("function_blob_formats", "pdf,txt,wav,png,mp4"), ("mp4_upload_http", 200),
+                             ("mp4_event_count", 1), ("mp4_error_code", "validation_error"),
+                             ("video_provider_count", 1)):
+            with self.subTest(field=field):
+                old = row[field]; row[field] = value
+                with self.assertRaisesRegex(ValueError, "video is disabled"):
+                    self.check()
+                row[field] = old
+        self.records["private_video_indexer_verified"] = row
+        with self.assertRaisesRegex(ValueError, "readiness checks"):
             self.check()

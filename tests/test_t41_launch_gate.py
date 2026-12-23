@@ -6,7 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun
-from t41_inventory import CombinedStagingRun, inventory, reviewed
+from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, inventory, reviewed
 from t41_launch_gate import access_for, verify_stage
 
 
@@ -14,9 +14,10 @@ class TestT41LaunchGate(unittest.TestCase):
     def setUp(self):
         self.prepare()
 
-    def prepare(self, *, combined=False):
+    def prepare(self, *, combined=False, five=False):
         start = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-        self.run = (CombinedStagingRun.new("c41local1", start, "a"*32, start + timedelta(hours=2))
+        self.run = (FiveModalityStagingRun.new("c41f00001", start, "a"*32, start + timedelta(hours=2)) if five else
+                    CombinedStagingRun.new("c41local1", start, "a"*32, start + timedelta(hours=2))
                     if combined else StagingRun.new("localt41", start, "a"*32, start + timedelta(hours=2),
                                                     cleanup_after=timedelta(hours=2, minutes=30)))
         self.manifest = inventory(self.run, "5b55257f-3868-4b63-a7b0-e395df4dca09")
@@ -108,4 +109,15 @@ class TestT41LaunchGate(unittest.TestCase):
         self.setUp()
         self.evidence["preview"]["result"]["changes"].append({"resourceId":"/unknown", "changeType":"Create"})
         with self.assertRaisesRegex(ValueError, "unreviewed"):
+            self.check()
+
+    def test_five_launch_requires_new_exact_profile_and_excludes_old_exception(self):
+        self.prepare(five=True)
+        self.evidence["approval"].update(project_cap_inr="7000", combined_tasks=["T41", "T42", "T43"])
+        with self.assertRaisesRegex(ValueError, "explicitly park video"):
+            self.check()
+        self.evidence["approval"]["release_profile"] = "five-modalities-video-parked"
+        self.assertEqual(self.check()["stage"], "providers")
+        self.evidence["access"]["video_storage_exception_scope_approved"] = self.evidence["access"]["storage_exception_scope_approved"]
+        with self.assertRaisesRegex(ValueError, "temporary access"):
             self.check()
