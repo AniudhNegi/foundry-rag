@@ -1,0 +1,65 @@
+name: Review frozen private CD payload
+run-name: ${{ inputs.mode == 'review' && 'CD wire' || 'CD wire dispatch' }} ${{ inputs.sender_run }} ${{ inputs.record_sha }}
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        type: choice
+        options: [dispatch, review]
+        default: dispatch
+        required: true
+      sender_run:
+        type: string
+        required: true
+      record_sha:
+        type: string
+        required: true
+
+permissions: {}
+
+jobs:
+  dispatch:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor_id == '69972736' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'dispatch' &&
+      github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - name: Request bot-owned protected review for the exact digest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SENDER: ${{ inputs.sender_run }}
+          RECORD: ${{ inputs.record_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SENDER" =~ ^[1-9][0-9]{0,19}$ && "$RECORD" =~ ^[a-f0-9]{64}$ ]]
+          [[ "$(gh api repos/AniudhNegi/foundry-rag/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA" ]]
+          gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/cd-wire-review.yml/dispatches \
+            -f ref=main -f 'inputs[mode]=review' -f "inputs[sender_run]=$SENDER" -f "inputs[record_sha]=$RECORD"
+
+  review:
+    if: >-
+      github.repository_id == '1499772511' &&
+      github.ref == 'refs/heads/main' &&
+      github.actor == 'github-actions[bot]' &&
+      github.run_attempt == 1 &&
+      inputs.mode == 'review' &&
+      github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment: t40-private-publish
+    steps:
+      - name: Record the independently reviewed sender and digest
+        env:
+          SENDER: ${{ inputs.sender_run }}
+          RECORD: ${{ inputs.record_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$SENDER" =~ ^[1-9][0-9]{0,19}$ && "$RECORD" =~ ^[a-f0-9]{64}$ ]]

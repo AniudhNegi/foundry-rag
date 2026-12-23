@@ -47,3 +47,27 @@ artifact that differs from its reviewed digest blocks publishing. The existing
 private Relay and receiver perform the publish. The CD sender accepts promotion
 only. Rollback validation is available offline and does not publish or change
 traffic. The protected receipt provisioning and live rehearsal remain pending.
+
+## Same-run handoff for non-reproducible builds
+
+Two clean, uncached Linux/amd64 builds of the shared `base` target at
+`03dea48`, using the same packaged source and Dockerfile, returned image
+digests `015eb3f1a292…` and `dd0cb0c601ef…`. Their filesystem layer digests
+differed. The API, worker and reranker inherit those layers, so exact Relay
+rebuilds cannot be assumed. No complete live payload was built for this probe.
+
+Use `mode=cd-handoff-dispatch` to keep the frozen bytes on the protected
+sender. Leave `cd_request` empty. For this mode the pinned authority variable
+has only `protected_environment`, `armed_cleanup_digest`, `source_commit`
+and `relay_address`. Supply both known-good rollback receipts as before.
+
+After freeze, the sender prints a digest for the canonical review record.
+Verify that record and dispatch **Review frozen private CD payload** with the
+exact sender run ID and review SHA. Approve the bot-owned review in the existing
+protected environment. The review job has no Azure identity or package bytes.
+The sender checks the review run, exact source, owner and environment proof
+through GitHub's read-only Actions API. It emits the approved wire digest only
+if review finishes at least 60 seconds before the send slot and the file
+still matches. The existing sender checks the digest again before Relay.
+If the review is denied, late, duplicated or the payload changes, the sender
+fails closed. A hosted rehearsal is still needed to prove approval delivery.

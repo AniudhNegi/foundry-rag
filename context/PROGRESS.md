@@ -1,5 +1,11 @@
 # Progress and release checklist
 
+**BL-004 same-run handoff.** Two local uncached builds produced different
+shared image layers. The offline-tested CD path keeps its frozen frame on
+the sender while a separate protected GitHub run reviews the exact digest.
+See [the operator guide](CD_DRY_RUN.md). Hosted review and publish proof
+remain pending.
+
 **BL-004 local CD milestone.** The protected private publisher has an opt-in
 CD mode that validates the owner-pinned authority, scanned candidate and
 rollback receipts, and exact Relay frame before requesting an Azure identity.

@@ -4,7 +4,7 @@ on:
     inputs:
       mode:
         type: choice
-        options: [dispatch, sender, cd-dispatch, cd-sender]
+        options: [dispatch, sender, cd-dispatch, cd-sender, cd-handoff-dispatch, cd-handoff-sender]
         default: dispatch
         required: true
       cd_request:
@@ -25,7 +25,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor_id == '69972736' &&
       github.run_attempt == 1 &&
-      (inputs.mode == 'dispatch' || inputs.mode == 'cd-dispatch') &&
+      contains(fromJSON('["dispatch","cd-dispatch","cd-handoff-dispatch"]'), inputs.mode) &&
       vars.T40_PRIVATE_PUBLISH_ENABLED == 'reviewed-staging-publish' &&
       github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
     runs-on: ubuntu-latest
@@ -48,6 +48,9 @@ jobs:
             (( ${#CD_REQUEST} > 0 && ${#CD_REQUEST} <= 4096 ))
             [[ "$CD_AUTHORITY_SHA" =~ ^[a-f0-9]{64}$ ]]
             sender=cd-sender
+          elif [[ "$MODE" == cd-handoff-dispatch ]]; then
+            [[ -z "$CD_REQUEST" && "$CD_AUTHORITY_SHA" =~ ^[a-f0-9]{64}$ ]]
+            sender=cd-handoff-sender
           else
             [[ -z "$CD_REQUEST" && -z "$CD_AUTHORITY_SHA" ]]
           fi
@@ -61,7 +64,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == 'github-actions[bot]' &&
       github.run_attempt == 1 &&
-      (inputs.mode == 'sender' || inputs.mode == 'cd-sender') &&
+      contains(fromJSON('["sender","cd-sender","cd-handoff-sender"]'), inputs.mode) &&
       vars.T40_PRIVATE_PUBLISH_ENABLED == 'reviewed-staging-publish' &&
       github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
     runs-on: ubuntu-latest
@@ -200,6 +203,19 @@ jobs:
           set -euo pipefail
           PYTHONPATH=src python3 scripts/cd_private_publish_gate.py
 
+      - name: Review the frozen payload on the same private sender runner
+        id: cd_handoff
+        if: inputs.mode == 'cd-handoff-sender'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CD_AUTHORITY: ${{ vars.FOUNDRY_CD_PROTECTED_AUTHORITY }}
+          CD_AUTHORITY_SHA: ${{ inputs.cd_authority_sha }}
+          CD_ROLLBACK_SCAN: ${{ vars.FOUNDRY_CD_ROLLBACK_SCAN }}
+          CD_ROLLBACK_PACKAGE: ${{ vars.FOUNDRY_CD_ROLLBACK_PACKAGE }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=src python3 scripts/cd_frozen_handoff.py
+
       - name: Wait for the preapproved receiver slot, without sending any bytes
         working-directory: tools/t39-relay-probe
         run: |
@@ -223,7 +239,7 @@ jobs:
         working-directory: tools/t39-relay-probe
         env:
           MODE: ${{ inputs.mode }}
-          CD_WIRE_SHA: ${{ steps.cd_gate.outputs.wire_sha256 }}
+          CD_WIRE_SHA: ${{ steps.cd_gate.outputs.wire_sha256 || steps.cd_handoff.outputs.wire_sha256 }}
         run: |
           set -euo pipefail
           now=$(date -u +%s)
@@ -234,7 +250,7 @@ jobs:
           wire="$RUNNER_TEMP/release.oci"
           bytes=$(stat -c%s "$wire")
           digest=$(sha256sum "$wire" | cut -d ' ' -f1)
-          if [[ "$MODE" == cd-sender ]]; then
+          if [[ "$MODE" == cd-sender || "$MODE" == cd-handoff-sender ]]; then
             [[ "$CD_WIRE_SHA" =~ ^[a-f0-9]{64}$ && "$digest" == "$CD_WIRE_SHA" ]]
           fi
           dotnet run --no-build -- send-release "$RELAY_ADDRESS" "$bytes" "$digest" "$wire"
