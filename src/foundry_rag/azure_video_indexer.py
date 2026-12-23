@@ -17,6 +17,8 @@ _GUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 _ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _MAX_BYTES = 64 * 1024 * 1024
 _MAX_MS = 20 * 60 * 1000
+ARM_API_VERSION = "2025-04-01"
+PROVIDER_VERSION = f"arm-{ARM_API_VERSION}"
 
 
 class VideoIndexerError(RuntimeError):
@@ -126,7 +128,7 @@ class AzureVideoIndexer:
         if (not match or not _GUID.fullmatch(account_id) or not re.fullmatch(r"[a-z0-9]{3,24}", location)):
             raise ValueError("expected a pinned Video Indexer ARM account and private data endpoint")
         self.resource_id, self.get_arm_token, self.checkpoints, self.wire = resource_id, get_arm_token, checkpoints, wire
-        self.arm = "https://management.azure.com" + resource_id + "/generateAccessToken?api-version=2024-04-01"
+        self.arm = "https://management.azure.com" + resource_id + f"/generateAccessToken?api-version={ARM_API_VERSION}"
         self.base = f"https://{match[1]}.api.videoindexer.ai/{location}/Accounts/{account_id}/Videos"
 
     def token(self, *, video_id=None):

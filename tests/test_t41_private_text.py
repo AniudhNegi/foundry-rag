@@ -64,8 +64,10 @@ class PrivateTextTests(TestCase):
             video_configuration(profile)
         safe = {**profile, "FOUNDRY_VIDEO_INDEXER_RESOURCE_ID": RESOURCE,
                 "FOUNDRY_VIDEO_INDEXER_ACCOUNT_ID": ACCOUNT, "FOUNDRY_VIDEO_INDEXER_LOCATION": "uksouth",
-                "FOUNDRY_VIDEO_INDEXER_PROVIDER_VERSION": "fixture-v1"}
-        self.assertEqual(video_configuration(safe), (RESOURCE, ACCOUNT, "uksouth", "fixture-v1"))
+                "FOUNDRY_VIDEO_INDEXER_PROVIDER_VERSION": "arm-2025-04-01"}
+        self.assertEqual(video_configuration(safe), (RESOURCE, ACCOUNT, "uksouth", "arm-2025-04-01"))
+        with self.assertRaises(ValueError):
+            video_configuration({**safe, "FOUNDRY_VIDEO_INDEXER_PROVIDER_VERSION": "arm-2024-04-01"})
 
     def test_private_upload_default_denial_and_double_authorization_create_only(self):
         writes, permissions = [], []

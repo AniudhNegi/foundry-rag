@@ -1,10 +1,11 @@
 """Local mocked Video Indexer receipt, scoped auth and original timeline assertions."""
 from types import SimpleNamespace
+from hashlib import sha256
 from unittest import TestCase
 from unittest.mock import Mock
 
 from foundry_rag.azure_video_indexer import AzureVideoIndexer, VideoIndexerError, timeline_chunks
-from foundry_rag.contracts import Modality, SourceVersion
+from foundry_rag.contracts import Modality, SourceVersion, digest
 
 RESOURCE = '/subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups/fixture/providers/Microsoft.VideoIndexer/accounts/fixture-video'
 ACCOUNT = '22222222-2222-2222-2222-222222222222'
@@ -55,6 +56,9 @@ class VideoIndexerTests(TestCase):
         self.assertIn('streamingPreset=NoStreaming', calls[1].args[1])
         self.assertIn(raw, calls[1].args[3])
         self.assertIn(b'"scope": "Video"', calls[2].args[3])
+        expected = "https://management.azure.com" + RESOURCE + "/generateAccessToken?api-version=2025-04-01"
+        self.assertEqual([calls[i].args[1] for i in (0, 2, 4)], [expected] * 3)
+        self.assertNotIn("2024-04-01", repr(calls))
 
     def test_ambiguous_submit_is_not_repeated(self):
         wire = Mock(side_effect=[(200, {'accessToken': 'edit-fixture'}), VideoIndexerError('lost response', transient=True)])
@@ -64,3 +68,26 @@ class VideoIndexerTests(TestCase):
             with self.assertRaises(VideoIndexerError):
                 client.read(raw, source_scope=SOURCE.key)
         self.assertEqual(wire.call_count, 2)
+
+    def test_existing_old_release_intent_blocks_new_token_or_upload(self):
+        raw = b'\0\0\0\x18ftypmp42synthetic'
+        store = self.store()
+        wire = Mock()
+        client = AzureVideoIndexer(RESOURCE, ACCOUNT, 'uksouth', lambda: 'arm-fixture', store, wire=wire)
+        # Identical pre-fix v1 checkpoint identity: a token API correction is
+        # not authority to repeat an ambiguous prior paid submission.
+        old_key = digest("vi-source-v1", SOURCE.key, sha256(raw).hexdigest(), RESOURCE, client.base)
+        store.save(digest("vi-intent", old_key), b"0"*32)
+        with self.assertRaisesRegex(VideoIndexerError, "prior video upload is unconfirmed"):
+            client.read(raw, source_scope=SOURCE.key)
+        wire.assert_not_called()
+
+    def test_rejected_arm_token_keeps_existing_intent_fail_closed(self):
+        wire = Mock(side_effect=VideoIndexerError("rejected fixture token", status=400))
+        client = AzureVideoIndexer(RESOURCE, ACCOUNT, 'uksouth', lambda: 'arm-fixture', self.store(), wire=wire)
+        raw = b'\0\0\0\x18ftypmp42synthetic'
+        with self.assertRaises(VideoIndexerError):
+            client.read(raw, source_scope=SOURCE.key)
+        with self.assertRaisesRegex(VideoIndexerError, "prior video upload is unconfirmed"):
+            client.read(raw, source_scope=SOURCE.key)
+        self.assertEqual(wire.call_count, 1)

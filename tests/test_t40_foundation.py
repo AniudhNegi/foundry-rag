@@ -204,6 +204,7 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertFalse(t["parameters"]["privateProvidersVerified"]["defaultValue"])
         self.assertFalse(t["parameters"]["stagingAccessVerified"]["defaultValue"])
         self.assertEqual(t["parameters"]["privateBlobFormats"]["allowedValues"], ["pdf", "pdf,txt", "pdf,txt,wav", "pdf,txt,wav,png", "pdf,txt,wav,png,mp4"])
+        self.assertIn("equals(parameters('videoIndexerProviderVersion'), 'arm-2025-04-01')", t["variables"]["mediaReady"])
         app = next(x for x in t["resources"] if x["type"] == "Microsoft.Web/sites")
         p = app["properties"]
         self.assertEqual(p["publicNetworkAccess"], "Disabled")

@@ -22,7 +22,7 @@ param videoIndexerResourceId string = ''
 param videoIndexerAccountId string = ''
 param videoIndexerLocation string = ''
 param videoIndexerProviderVersion string = ''
-var mediaReady = (!contains(privateBlobFormats, 'wav') || (privateProvidersVerified && !empty(speechEndpoint) && !empty(speechProviderVersion))) && (!contains(privateBlobFormats, 'png') || (!empty(ocrEndpoint) && !empty(visionDeployment) && !empty(visionProviderVersion))) && (!contains(privateBlobFormats, 'mp4') || (!empty(videoIndexerResourceId) && !empty(videoIndexerAccountId) && !empty(videoIndexerLocation) && !empty(videoIndexerProviderVersion)))
+var mediaReady = (!contains(privateBlobFormats, 'wav') || (privateProvidersVerified && !empty(speechEndpoint) && !empty(speechProviderVersion))) && (!contains(privateBlobFormats, 'png') || (!empty(ocrEndpoint) && !empty(visionDeployment) && !empty(visionProviderVersion))) && (!contains(privateBlobFormats, 'mp4') || (!empty(videoIndexerResourceId) && !empty(videoIndexerAccountId) && !empty(videoIndexerLocation) && videoIndexerProviderVersion == 'arm-2025-04-01'))
 var startable = deployApproved && mediaReady && (!recoveryEnabled || stagingAccessVerified)
 var pipelineVersion = privateBlobFormats == 'pdf' ? 'synthetic-t40-v1' : privateBlobFormats == 'pdf,txt' ? 'synthetic-t41-text-v1' : 'synthetic-t41-media-v1'
 

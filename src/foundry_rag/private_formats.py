@@ -56,7 +56,7 @@ def image_configuration(settings):
 def video_configuration(settings):
     if "mp4" not in admitted(settings):
         return None
-    from .azure_video_indexer import _RESOURCE, _GUID
+    from .azure_video_indexer import _RESOURCE, _GUID, PROVIDER_VERSION
     resource = settings.get("FOUNDRY_VIDEO_INDEXER_RESOURCE_ID", "")
     account = settings.get("FOUNDRY_VIDEO_INDEXER_ACCOUNT_ID", "")
     location = settings.get("FOUNDRY_VIDEO_INDEXER_LOCATION", "")
@@ -64,8 +64,8 @@ def video_configuration(settings):
     if (not isinstance(resource, str) or not _RESOURCE.fullmatch(resource)
             or not isinstance(account, str) or not _GUID.fullmatch(account)
             or not isinstance(location, str) or not re.fullmatch(r"[a-z0-9]{3,24}", location)
-            or not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", version)):
-        raise ValueError("video requires exact reviewed Video Indexer resource, account, region and provider version")
+            or version != PROVIDER_VERSION):
+        raise ValueError("video requires exact reviewed Video Indexer resource, account, region and pinned ARM provider version")
     return resource, account, location, version
 
 
