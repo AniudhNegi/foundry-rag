@@ -1,11 +1,41 @@
 """Exact disposable T41 inventory, expanding but not altering the T40 default."""
 from dataclasses import asdict
 from datetime import timedelta
+import re
 
-from t22_deadline import utc
+from t22_deadline import SUBSCRIPTION, utc
 from t22_watchdog import fingerprint
 from t40_inventory import inventory as t40_inventory, guid
-from t40_teardown import STACKS, reviewed as t40_reviewed
+from t40_teardown import STACKS, StagingRun, reviewed as t40_reviewed
+
+
+# GitHub-hosted jobs have a six-hour runtime ceiling. Leave a 15-minute runner
+# margin for arming and final verification, even though the owner allowed
+# up to eight hours. No change to the T22/T40 or standalone T41 deadlines.
+COMBINED_MAX = timedelta(hours=5, minutes=45)
+COMBINED_CLEANUP = timedelta(hours=4, minutes=15)
+
+
+class CombinedStagingRun(StagingRun):
+    @classmethod
+    def new(cls, run_id, started, watch_id, watch_at, *,
+            cleanup_after=COMBINED_CLEANUP, expire_after=COMBINED_MAX):
+        started, watch_at = utc(started), utc(watch_at)
+        if (not re.fullmatch(r"c41[a-z0-9]{5,9}", run_id)
+                or not isinstance(cleanup_after, timedelta) or not isinstance(expire_after, timedelta)
+                or not timedelta(0) < cleanup_after <= COMBINED_CLEANUP
+                or not cleanup_after + timedelta(minutes=90) <= expire_after <= COMBINED_MAX
+                or not re.fullmatch(r"[a-f0-9]{32}", watch_id)
+                or not started < watch_at <= started + cleanup_after):
+            raise ValueError("combined staging run exceeds reviewed deadline or scope")
+        prefix = "fdrt40-" + run_id
+        return cls(run_id, prefix, SUBSCRIPTION, prefix + "-proof", started.isoformat(),
+                   (started + cleanup_after).isoformat(), (started + expire_after).isoformat(),
+                   watch_id, watch_at.isoformat())
+
+
+def run_type_for(run_id):
+    return CombinedStagingRun if isinstance(run_id, str) and run_id.startswith("c41") else StagingRun
 
 
 STAGES = {
@@ -86,7 +116,9 @@ def additions(run):
 
 
 def inventory(run, sender_principal):
-    base = t40_inventory(run, sender_principal)["stages"]
+    kind = run_type_for(run.run_id)
+    base = t40_inventory(run, sender_principal,
+                         validate_manifest=lambda m, pin: t40_reviewed(m, pin, run_type=kind))["stages"]
     base.update(additions(run))
     result = {"run": asdict(run), "stages": {stage: base[stage] for stage in STAGES}}
     reviewed(result, fingerprint(result))
@@ -94,7 +126,8 @@ def inventory(run, sender_principal):
 
 
 def reviewed(manifest, pin):
-    run, stages = t40_reviewed(manifest, pin, stage_types=STAGES, max_resources=160)
+    kind = run_type_for(manifest.get("run", {}).get("run_id"))
+    run, stages = t40_reviewed(manifest, pin, stage_types=STAGES, max_resources=160, run_type=kind)
     if utc(run.expires) - utc(run.cleanup) < timedelta(minutes=90):
         raise ValueError("T41 requires at least 90 minutes of independent teardown")
     for stage, exact in additions(run).items():

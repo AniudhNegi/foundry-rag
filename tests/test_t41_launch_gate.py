@@ -6,15 +6,19 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun
-from t41_inventory import inventory
+from t41_inventory import CombinedStagingRun, inventory, reviewed
 from t41_launch_gate import ACCESS, verify_stage
 
 
 class TestT41LaunchGate(unittest.TestCase):
     def setUp(self):
+        self.prepare()
+
+    def prepare(self, *, combined=False):
         start = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-        self.run = StagingRun.new("localt41", start, "a"*32, start + timedelta(hours=2),
-                                  cleanup_after=timedelta(hours=2, minutes=30))
+        self.run = (CombinedStagingRun.new("c41local1", start, "a"*32, start + timedelta(hours=2))
+                    if combined else StagingRun.new("localt41", start, "a"*32, start + timedelta(hours=2),
+                                                    cleanup_after=timedelta(hours=2, minutes=30)))
         self.manifest = inventory(self.run, "5b55257f-3868-4b63-a7b0-e395df4dca09")
         self.pin = fingerprint(self.manifest)
         self.commit = "f"*40
@@ -55,6 +59,40 @@ class TestT41LaunchGate(unittest.TestCase):
         self.evidence["cost"]["unsettled_reserve"]="2001"
         with self.assertRaisesRegex(ValueError, "budget"):
             self.check()
+
+    def test_combined_window_and_budget_need_exact_approval(self):
+        self.prepare(combined=True)
+        self.evidence["cost"].update(posted="2542.19", unsettled_reserve="1500", prior_tax_reserve="500",
+                                     estimated_total_with_tax="1800")
+        self.evidence["approval"].update(maximum_total_inr="2000", project_cap_inr="7000",
+                                         combined_tasks=["T41", "T42", "T43"])
+        self.assertEqual(self.check()["stage"], "providers")
+        self.evidence["approval"]["maximum_total_inr"] = "2001"
+        with self.assertRaisesRegex(ValueError, "combined scope"):
+            self.check()
+        self.evidence["approval"]["maximum_total_inr"] = "2000"
+        self.evidence["cost"]["unsettled_reserve"] = "2000"
+        with self.assertRaisesRegex(ValueError, "budget"):
+            self.check()
+        self.evidence["cost"]["unsettled_reserve"] = "1500"
+        self.evidence["approval"]["combined_tasks"] = ["T41", "T42"]
+        with self.assertRaisesRegex(ValueError, "combined scope"):
+            self.check()
+
+    def test_combined_expiry_never_exceeds_watchdog_and_legacy_unchanged(self):
+        start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+        watch = start + timedelta(hours=2)
+        with self.assertRaises(ValueError):
+            CombinedStagingRun.new("c41local1", start, "a"*32, watch, expire_after=timedelta(hours=6))
+        with self.assertRaises(ValueError):
+            CombinedStagingRun.new("c41local1", start, "a"*32, watch, expire_after=timedelta(hours=5))
+        with self.assertRaises(ValueError):
+            CombinedStagingRun.new("localt41", start, "a"*32, watch)
+        with self.assertRaises(ValueError):
+            StagingRun.new("localt41", start, "a"*32, watch, expire_after=timedelta(hours=5))
+        self.prepare(combined=True)
+        found, _ = reviewed(self.manifest, self.pin)
+        self.assertIsInstance(found, CombinedStagingRun)
 
     def test_scope_and_unknown_resource_fail_closed(self):
         del self.evidence["access"]["exact_key_vault_access_cleanup_armed"]

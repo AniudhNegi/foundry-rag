@@ -52,7 +52,7 @@ jobs:
       inputs.mode == 'arm' &&
       vars.T41_PRIVATE_ARM_ENABLED == 'reviewed-staging-teardown'
     runs-on: ubuntu-latest
-    timeout-minutes: 265
+    timeout-minutes: 360
     environment: t41-private-teardown
     concurrency:
       group: exact-t41-staging-teardown

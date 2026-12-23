@@ -17,7 +17,7 @@ def guid(*parts):
     return str(uuid.uuid5(GUID_NS, "-".join(parts)))
 
 
-def inventory(run, sender_principal):
+def inventory(run, sender_principal, *, validate_manifest=reviewed):
     if not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sender_principal):
         raise ValueError("expected the exact approved Relay sender principal")
     p = run.stack
@@ -118,7 +118,7 @@ def inventory(run, sender_principal):
     add("events", topic + "/eventSubscriptions/synthetic-inputs-created", "2022-06-15")
 
     m = {"run": asdict(run), "stages": stages}
-    reviewed(m, fingerprint(m))
+    validate_manifest(m, fingerprint(m))
     return m
 
 

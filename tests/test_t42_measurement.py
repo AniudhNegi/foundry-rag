@@ -77,3 +77,15 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(result["query"]["successful_at_8_concurrent"], 8)
         gate = next(g for g in result["comparison"]["gates"] if g["metric"] == "query_p95_ms_at_8_concurrent")
         self.assertEqual(gate["observed"]["count"], 8)
+
+    def test_revised_observation_cap_requires_combined_approval_pin(self):
+        row = receipt()
+        row["cost"]["project_cap_paise"] = 700000
+        with self.assertRaisesRegex(ValueError, "combined-run"):
+            summarize(row)
+        row["run"] = "c41local1"
+        row["cost"]["project_cap_approval_sha256"] = "1" * 64
+        result = summarize(row)
+        self.assertEqual(result["cost"]["project_cap_paise"], 700000)
+        self.assertEqual(result["cost"]["remaining_cap_paise"], 278691)
+        self.assertFalse(result["deployment_authorized"])

@@ -6,7 +6,7 @@ import re
 from t22_deadline import utc
 from t40_check_preview import check
 from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
-from t41_inventory import reviewed
+from t41_inventory import CombinedStagingRun, reviewed
 
 HEX = re.compile(r"[a-f0-9]{64}")
 ACCESS = {
@@ -37,7 +37,14 @@ def verify_cost(cost, approval, now, run, pin, commit):
     allowance = money(approval["maximum_total_inr"])
     if not Decimal(0) < estimate <= allowance:
         raise ValueError("tax-inclusive estimate exceeds exact approved allowance")
-    if posted + unsettled + prior_tax + allowance > BUDGET:
+    cap = BUDGET
+    if isinstance(run, CombinedStagingRun):
+        if (approval.get("combined_tasks") != ["T41", "T42", "T43"]
+                or money(approval.get("project_cap_inr")) != Decimal("7000")
+                or not Decimal(0) < allowance <= Decimal("2000")):
+            raise ValueError("exact combined scope and revised owner-approved budget required")
+        cap = Decimal("7000")
+    if posted + unsettled + prior_tax + allowance > cap:
         raise ValueError("cumulative project budget would be exceeded")
     if cost.get("unposted_usage_accounted_for") is not True:
         raise ValueError("prior unsettled usage must be accounted for")

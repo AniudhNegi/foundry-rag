@@ -133,6 +133,10 @@ def summarize(record):
     projected = posted + reserve + tax
     if cost.get("currency") != "INR" or type(cost.get("settled")) is not bool:
         raise ValueError("expected INR cost receipt and settlement state")
+    cap = integer(cost.get("project_cap_paise", 500000), 500000, 700000)
+    if cap != 500000 and (cap != 700000 or not record["run"].startswith("c41")
+                          or not match(VERSION, cost.get("project_cap_approval_sha256"))):
+        raise ValueError("revised cap requires exact combined-run approval evidence")
     seconds = (stop - start) / 1000
     trace_set = record["run"]
     samples = {}
@@ -158,5 +162,5 @@ def summarize(record):
                 "final_depth": snapshots[-1]["depth"] if snapshots else None},
             "cost": {"posted_paise": posted, "unsettled_reserve_paise": reserve, "tax_reserve_paise": tax,
                 "settled": cost["settled"], "conservative_total_paise": projected,
-                "remaining_cap_paise": max(0, 500000 - projected), "cap_exceeded": projected > 500000},
+                "project_cap_paise": cap, "remaining_cap_paise": max(0, cap - projected), "cap_exceeded": projected > cap},
             "comparison": comparison, "staging_signoff": False}

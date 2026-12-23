@@ -73,7 +73,7 @@ class StagingRun(Run):
             raise ValueError("mismatched T40 ownership")
 
 
-def reviewed(manifest, pin, *, stage_types=STACKS, max_resources=120):
+def reviewed(manifest, pin, *, stage_types=STACKS, max_resources=120, run_type=StagingRun):
     if set(manifest) != {"run", "stages"} or fingerprint(manifest) != pin:
         raise ValueError("wrong protected T40 manifest")
     if set(manifest["stages"]) != set(stage_types):
@@ -83,7 +83,7 @@ def reviewed(manifest, pin, *, stage_types=STACKS, max_resources=120):
     if len(rows) > max_resources:
         raise ValueError("unexpected T40 resource count")
     run = validate({"run": manifest["run"], "resources": rows},
-                   fingerprint({"run": manifest["run"], "resources": rows}), run_type=StagingRun)
+                   fingerprint({"run": manifest["run"], "resources": rows}), run_type=run_type)
     for stage, entries in stages.items():
         if not entries or (stage == "events" and len(entries) != 1):
             raise ValueError("missing or unexpected stage resources")
