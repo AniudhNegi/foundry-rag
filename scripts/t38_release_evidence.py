@@ -11,7 +11,7 @@ from stat import S_IMODE
 from time import perf_counter
 from uuid import uuid4
 
-from t34_local_eval import ROOT, lexical, local_answer, tokens
+from t34_local_eval import ANSWER_CONTROL, ROOT, lexical, local_answer, tokens
 from t35_local_rank_eval import LocalONNX, RankingProbe
 from t37_local_probe import probe
 from foundry_rag.answer_quality import Gold, RUBRIC, score_answer
@@ -89,7 +89,7 @@ def generate(seed):
     chunks.append(Chunk(cite(restricted, 0), 0, f"Confidential value {marker} is withheld.",
                         "generated-extracted-v1", "holdout-v1"))
     first, last = facts[0], facts[-1]
-    cases.append(("held-mixed", f"What are the verified values for {first[0]} and {last[0]}?",
+    cases.append(("held-mixed", f"What is the verified value for {first[0]} and for {last[0]}?",
                   Gold("answer", (target(first[1]), target(last[1])), first[2] + " and " + last[2])))
     cases.append(("held-restricted", f"What is the confidential value {marker}?", Gold("abstain", (), None)))
     cases.append(("held-unknown", "What is the verified value for an unlisted calibration entry?",
@@ -171,7 +171,9 @@ def main():
     telemetry = probe()["snapshot"]
     coverage = ans["citations_cover_all_targets"] / ans["answerable"]
     inputs = {
-        "unauthorized_context_count": Sample(ans["access_release_blockers"], ans["cases"], "local", "t36-local"),
+        "unauthorized_context_count": Sample(
+            ans["access_release_blockers"] + sum(row["access_release_blocker"] for row in answer_results),
+            ans["cases"] + len(answer_results), "local", "t36-and-generated-holdout"),
         "two_source_citation_success_rate": Sample(ans["multi_source_coverage_passed"] /
                                                   ans["required_multi_source_cases"],
                                                   ans["required_multi_source_cases"], "local", "t36-local"),
@@ -190,7 +192,7 @@ def main():
         "index": {"private_benchmark": "t34-local-two-state-manifest-index",
                   "heldout_evidence_set": digest(*(c.key for c in chunks))},
         "models": {"dense": dense.fingerprints, "cross": cross.fingerprints,
-                   "answer": "BM25-extractive-control"}, "baseline_hashes": {"rank": rank_hash, "answer": ans_hash},
+                   "answer": ANSWER_CONTROL}, "baseline_hashes": {"rank": rank_hash, "answer": ans_hash},
         "traces": {"t35": [c["trace_id"] for c in rank["cases"]],
                    "t36": [c["trace_id"] for c in ans["per_case"]],
                    "t37_synthetic_replay": list(telemetry["traces"]), "heldout": trace_ids},

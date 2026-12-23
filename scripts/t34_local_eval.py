@@ -134,6 +134,7 @@ class LocalIndex:
 
 _STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
             "s should that the their this to was were what when where which who why will with you".split())
+ANSWER_CONTROL = "local-BM25-extractive-control-v2"
 
 
 def tokens(text):
@@ -161,20 +162,29 @@ def lexical(documents, scope, question, *, limit):
 
 def local_answer(documents, scope, question):
     """Return the actual extractive answer and the exact context offered to it."""
-    wanted = set(tokens(question))
+    requested = [set(tokens(part)) for part in re.split(r"\band\b", question, flags=re.IGNORECASE)]
     top = lexical(documents, scope, question, limit=8)
-    # This conservative extractive control is diagnostic, not an answer-quality scorer.
+    # An exact lexical match per clause is conservative and cannot establish semantic support.
     picked = []
     def choose(*, evidence, **_):
         submitted = {item["evidence_id"] for item in evidence}
         picked.extend(c for c in top if c.key in submitted)
-        candidates = []
+        quotes = []
         for i, chunk in enumerate(picked):
             for line in chunk.text.splitlines():
-                overlap = len(wanted & tokens(line).keys())
-                if overlap >= min(2, len(wanted)) and 1 <= len(line.strip()) <= 500:
-                    candidates.append((overlap, -i, line.strip(), chunk.key))
-        return [] if not candidates else [{"quote": max(candidates)[2], "evidence_id": max(candidates)[3]}]
+                quote = line.strip()
+                if 1 <= len(quote) <= 500:
+                    quotes.append((i, quote, chunk.key, set(tokens(quote))))
+        selected = []
+        for wanted in requested:
+            matches = [(i, quote, key) for i, quote, key, terms in quotes if wanted and wanted <= terms]
+            if not matches:
+                return []
+            _, quote, key = min(matches)
+            record = {"quote": quote, "evidence_id": key}
+            if record not in selected:
+                selected.append(record)
+        return selected
     result = answer(question, top, authorize=lambda: scope, choose_quotes=choose)
     ids = {c.evidence_id for c in result.claims}
     return Outcome(top, tuple(picked), tuple(c for c in picked if c.key in ids)), result

@@ -1,5 +1,14 @@
 # Progress and release checklist
 
+**Local candidate follow-up (T36/T38, 2026-12-23).** The generated benchmark
+checks mixed-source coverage and missing or restricted evidence abstention.
+Answer responses are suppressed if a submitted source loses access during
+generation. The dossier aggregates all observed access failures. Original
+private benchmark and hosted acceptance are pending. See the
+[acceptance closeout plan](ACCEPTANCE_CLOSEOUT_PLAN.md) for owner decisions,
+alert delivery proof, validation sequencing and pilot gates. This work is
+isolated from frozen main and the current staging run.
+
 **Current handoff (T41–T43 combined staging preparation, 2026-12-23).** The PDF release scanner blocked `cd6a0a3`; patch `7f6138b` updated pypdf to 7.2.0, passed all 431 local tests and exact hosted CI plus all three clean release image scans. The current integrated candidate adds bounded eight-worker direct private querying with actual per-request trace receipts, a generated 30-fixture PDF/text load profile, an isolated recovery database with current-original-ACL checks and real synthetic PDF rebuild adapters, plus a proposed disposable private credential vault. All 462 local tests passed. No T41–T43 live acceptance, worker upgrade, deployed recovery index, or production sign-off is claimed. The combined candidate requires exact owner approval, CI and release scans, reviewed fixture and trusted-service exception scope, fresh cumulative cost check, independent cleanup and exact ARM what-if before paid staging. See [combined preparation](T41_COMBINED_STAGING_PREPARATION.md).
 
 **Current handoff (T40 live acceptance and teardown passed, 2026-12-22).** At frozen source `4a858a5`, the signed-in private synthetic PDF upload reached Ready, answered 1.29, and opened the same-version physical page-2 citation. Actual traces covered embedding, retrieval, cross-encoder reranking and generation; scoped reader revocation denied both citation and answer, and conditional restoration preserved the active two-chunk manifest. All 357 local tests and exact-source CI/image checks passed. Independent cleanup verified absence at 14:56 UTC; an additional 15:20 UTC read-only check confirmed all 95 reviewed resources, both test resource groups, temporary Entra/role records and GitHub settings absent. See [bounded live evidence](T40_LIVE_ACCEPTANCE.md). No production deployment or subscription/billing changes; settled costs still lag. After evidence commit and exact-commit CI, next is T41 broader staging fault checks; another paid run requires separate approval.

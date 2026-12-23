@@ -70,3 +70,13 @@ class AnsweringTests(unittest.TestCase):
             ],
         )
         self.assertTrue(outcome.abstained)
+
+    def test_revocation_of_uncited_context_blocks_answer(self):
+        states = iter([
+            Scope("tenant", (self.visible.citation.source, self.hidden.citation.source)), self.scope,
+        ])
+        outcome = answer(
+            "question", [self.visible, self.hidden], authorize=lambda: next(states),
+            choose_quotes=lambda **ignored: [{"evidence_id": self.visible.key, "quote": "1.29"}],
+        )
+        self.assertTrue(outcome.abstained)

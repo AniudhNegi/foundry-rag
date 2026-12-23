@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from t34_local_eval import LocalIndex, ROOT, local_answer
+from t34_local_eval import ANSWER_CONTROL, LocalIndex, ROOT, local_answer
 from foundry_rag.answer_quality import Gold, RUBRIC, score_answer
 from foundry_rag.ranking_metrics import Target
 from foundry_rag.operations import metric, operation
@@ -72,7 +72,7 @@ def main():
     answerable = [r for r in scored if r["expected_action"] == "answer"]
     negatives = [r for r in scored if r["expected_action"] == "abstain"]
     multi = [r for r in answerable if r["required_source_count"] > 1]
-    summary = {"rubric": RUBRIC, "backend": "local-BM25-extractive-control", "cases": len(scored),
+    summary = {"rubric": RUBRIC, "backend": ANSWER_CONTROL, "cases": len(scored),
                "states": Counter(r["state"] for r in scored), "answerable": len(answerable),
                "citations_cover_all_targets": sum(r["citation_target_count"] == r["citation_target_coverage"]
                                                  for r in answerable),

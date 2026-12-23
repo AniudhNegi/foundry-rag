@@ -57,6 +57,18 @@ class ReleaseGatesTests(TestCase):
         self.assertEqual(len(cases), 15)
         self.assertEqual(sum(not scope.permits(c) for c in rows), 1)
         self.assertEqual(sum(len(gold.targets) == 2 for _, _, gold in cases), 1)
+        docs = tuple((row, item.tokens(row.text)) for row in rows)
+        for case_id, question, gold in cases:
+            with self.subTest(case_id=case_id):
+                outcome, reply = item.local_answer(docs, scope, question)
+                report = item.score_answer(case_id=case_id, question=question, gold=gold, answer=reply,
+                                           scope=scope, retrieved=outcome.retrieved,
+                                           model_context=outcome.model_context)
+                self.assertFalse(report["access_release_blocker"])
+                if gold.targets:
+                    self.assertEqual(report["citation_target_coverage"], len(gold.targets))
+                else:
+                    self.assertTrue(reply.abstained)
         self.assertNotEqual(item.generate("different-seed")[0][0].key, rows[0].key)
         summary = item.stress("public-test-seed", documents_per_modality=4, requests=8, workers=2)
         self.assertEqual((summary["chunks"], summary["unauthorized_hits"], summary["queries"]), (28, 0, 8))
