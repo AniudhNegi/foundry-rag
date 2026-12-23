@@ -4,9 +4,17 @@ on:
     inputs:
       mode:
         type: choice
-        options: [dispatch, sender]
+        options: [dispatch, sender, cd-dispatch, cd-sender]
         default: dispatch
         required: true
+      cd_request:
+        description: Canonical promotion request for the separately reviewed CD release
+        type: string
+        required: false
+      cd_authority_sha:
+        description: SHA-256 of the exact protected CD authority JSON bytes
+        type: string
+        required: false
 
 permissions: {}
 
@@ -17,7 +25,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor_id == '69972736' &&
       github.run_attempt == 1 &&
-      inputs.mode == 'dispatch' &&
+      (inputs.mode == 'dispatch' || inputs.mode == 'cd-dispatch') &&
       vars.T40_PRIVATE_PUBLISH_ENABLED == 'reviewed-staging-publish' &&
       github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
     runs-on: ubuntu-latest
@@ -28,11 +36,24 @@ jobs:
       - name: Start the bot-run against the same reviewed main commit
         env:
           GH_TOKEN: ${{ github.token }}
+          MODE: ${{ inputs.mode }}
+          CD_REQUEST: ${{ inputs.cd_request }}
+          CD_AUTHORITY_SHA: ${{ inputs.cd_authority_sha }}
         run: |
+          set -euo pipefail
           tip=$(gh api repos/AniudhNegi/foundry-rag/git/ref/heads/main --jq .object.sha)
           [[ "$tip" = "$GITHUB_SHA" ]]
+          sender=sender
+          if [[ "$MODE" == cd-dispatch ]]; then
+            (( ${#CD_REQUEST} > 0 && ${#CD_REQUEST} <= 4096 ))
+            [[ "$CD_AUTHORITY_SHA" =~ ^[a-f0-9]{64}$ ]]
+            sender=cd-sender
+          else
+            [[ -z "$CD_REQUEST" && -z "$CD_AUTHORITY_SHA" ]]
+          fi
           gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t40-private-publish.yml/dispatches \
-            -f ref=main -f 'inputs[mode]=sender'
+            -f ref=main -f "inputs[mode]=$sender" -f "inputs[cd_request]=$CD_REQUEST" \
+            -f "inputs[cd_authority_sha]=$CD_AUTHORITY_SHA"
 
   sender:
     if: >-
@@ -40,7 +61,7 @@ jobs:
       github.ref == 'refs/heads/main' &&
       github.actor == 'github-actions[bot]' &&
       github.run_attempt == 1 &&
-      inputs.mode == 'sender' &&
+      (inputs.mode == 'sender' || inputs.mode == 'cd-sender') &&
       vars.T40_PRIVATE_PUBLISH_ENABLED == 'reviewed-staging-publish' &&
       github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
     runs-on: ubuntu-latest
@@ -166,6 +187,19 @@ jobs:
           printf 'wire-bytes=%s\n' "$(stat -c%s "$RUNNER_TEMP/release.oci")"
           printf 'wire-sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release.oci" | cut -d ' ' -f1)"
 
+      - name: Validate CD receipts before requesting the Relay identity
+        id: cd_gate
+        if: inputs.mode == 'cd-sender'
+        env:
+          CD_REQUEST: ${{ inputs.cd_request }}
+          CD_AUTHORITY: ${{ vars.FOUNDRY_CD_PROTECTED_AUTHORITY }}
+          CD_AUTHORITY_SHA: ${{ inputs.cd_authority_sha }}
+          CD_ROLLBACK_SCAN: ${{ vars.FOUNDRY_CD_ROLLBACK_SCAN }}
+          CD_ROLLBACK_PACKAGE: ${{ vars.FOUNDRY_CD_ROLLBACK_PACKAGE }}
+        run: |
+          set -euo pipefail
+          PYTHONPATH=src python3 scripts/cd_private_publish_gate.py
+
       - name: Wait for the preapproved receiver slot, without sending any bytes
         working-directory: tools/t39-relay-probe
         run: |
@@ -187,6 +221,9 @@ jobs:
 
       - name: Send the same frozen bytes to the scoped private-registry job exactly once
         working-directory: tools/t39-relay-probe
+        env:
+          MODE: ${{ inputs.mode }}
+          CD_WIRE_SHA: ${{ steps.cd_gate.outputs.wire_sha256 }}
         run: |
           set -euo pipefail
           now=$(date -u +%s)
@@ -197,4 +234,7 @@ jobs:
           wire="$RUNNER_TEMP/release.oci"
           bytes=$(stat -c%s "$wire")
           digest=$(sha256sum "$wire" | cut -d ' ' -f1)
+          if [[ "$MODE" == cd-sender ]]; then
+            [[ "$CD_WIRE_SHA" =~ ^[a-f0-9]{64}$ && "$digest" == "$CD_WIRE_SHA" ]]
+          fi
           dotnet run --no-build -- send-release "$RELAY_ADDRESS" "$bytes" "$digest" "$wire"

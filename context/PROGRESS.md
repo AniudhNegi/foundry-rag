@@ -1,5 +1,11 @@
 # Progress and release checklist
 
+**BL-004 local CD milestone.** The protected private publisher has an opt-in
+CD mode that validates the owner-pinned authority, scanned candidate and
+rollback receipts, and exact Relay frame before requesting an Azure identity.
+See [the operator guide](CD_DRY_RUN.md). Protected receipt setup and a hosted
+rehearsal remain open.
+
 **T36 final local completeness pass.** Version 6 restores the full spoken
 name and completes the mixed-source answer. The Codex review found 19 of 23
 answers passed all four dimensions. Citation coverage remains 23 of 23 in

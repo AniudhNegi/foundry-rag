@@ -22,7 +22,28 @@ passing them in. Distinct files alone establish no provenance. Use the
 protected environment's independently recorded approval digest, bound to the
 canonical request. A successful dry run leaves deployment authorization false.
 
-Live integration still needs a trusted handoff for the scan and ZIP receipts,
-authenticated protected approval and teardown evidence, and a reviewed mapping
-from these pins into the existing T39/T40 private publisher. The current public
-runner freezes receipts locally. This command does not change that route.
+## Protected publisher
+
+The owner starts the existing T40 publisher with `mode=cd-dispatch` and the
+reviewed promotion request in `cd_request`. Set `cd_authority_sha` to the
+SHA-256 of the exact UTF-8 bytes of the protected authority value. The bot sender still needs the
+existing main SHA gate, the owner review on `t40-private-publish` and the
+five-modality Relay address. Normal staging continues to use its existing mode.
+
+For CD, the protected environment's operator supplies
+`FOUNDRY_CD_PROTECTED_AUTHORITY`, `FOUNDRY_CD_ROLLBACK_SCAN` and
+`FOUNDRY_CD_ROLLBACK_PACKAGE` as protected environment variables. The authority
+extends the local receipt with `source_commit`, `relay_address`,
+`dual_manifest_sha256` and `wire_sha256` from independently reviewed evidence.
+The cleanup digest must come from the independently armed teardown for that
+same run. The owner must verify the environment configuration and the source
+of those receipts before approving the sender. The gate checks the values and
+pins supplied through this workflow. It does not query teardown state.
+
+The sender uses its own scan output and verified ZIP for the candidate,
+matches the approved rollback ZIP against the packaged baseline, validates
+the request, and checks the wire digest again at the point of send. A rebuilt
+artifact that differs from its reviewed digest blocks publishing. The existing
+private Relay and receiver perform the publish. The CD sender accepts promotion
+only. Rollback validation is available offline and does not publish or change
+traffic. The protected receipt provisioning and live rehearsal remain pending.
