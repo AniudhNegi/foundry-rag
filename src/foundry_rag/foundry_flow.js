@@ -96,6 +96,8 @@ el("upload").addEventListener("click", () => run(async () => {
     const file = el("file").files[0];
     const profile = el("file")?.dataset?.formats;
     const videoEnabled = profile === "pdf,txt,wav,png,mp4";
+    const videoFile = file && (/\.mp4$/i.test(file.name) || /^video\//i.test(file.type || ""));
+    if (videoFile && !videoEnabled) throw new Error("Video uploads are unavailable in this release.");
     const imageEnabled = profile === "pdf,txt,wav,png" || videoEnabled;
     const audioEnabled = profile === "pdf,txt,wav" || imageEnabled;
     const textEnabled = profile === "pdf,txt" || audioEnabled;

@@ -67,6 +67,14 @@ async function main() {
     el("file").dataset = {};
     await el("upload").fire();
     assert.match(el("status").textContent, /Choose a PDF/);
+    el("file").dataset = {formats: "pdf,txt,wav,png"};
+    for (const file of [{name: "clip.MP4", size: 42}, {name: "clip.pdf", type: "video/mp4", size: 42}]) {
+        el("file").files = [file];
+        const requestCount = requests.length;
+        await el("upload").fire();
+        assert.match(el("status").textContent, /Video uploads are unavailable/);
+        assert.equal(requests.length, requestCount);
+    }
     el("file").files = [{name: "synthetic.pdf", size: 42}];
     el("source").value = source;
     replies.push([200, {status: "queued"}], [200, {status: "ready"}]);

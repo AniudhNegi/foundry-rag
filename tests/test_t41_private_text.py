@@ -3,6 +3,7 @@ from io import BytesIO
 import json
 from types import SimpleNamespace
 from unittest import TestCase
+from unittest.mock import Mock
 
 from foundry_rag.blob_ingress import Enrollment, source_id, upload_routes
 from foundry_rag.browser_flow import browser_flow
@@ -18,6 +19,34 @@ ENTRY = Enrollment(TENANT, "manuals", "manuals/", "reader")
 
 
 class PrivateTextTests(TestCase):
+    def test_current_release_rejects_video_before_reading_body_or_accessing_storage(self):
+        profile = admitted({"FOUNDRY_T41_PRIVATE_BLOB_FORMATS": "pdf,txt,wav,png"})
+        tokens = Mock()
+        tokens.authenticate.return_value.tenant_id = TENANT
+        access = Mock()
+        access.can_upload.return_value = True
+        storage, stream = Mock(), Mock()
+        app = browser_flow(upload_routes(None, tokens, access, storage, (ENTRY,),
+                                         private_pdf=True, private_formats=profile),
+                           private_formats=profile)
+        start = Mock()
+        page = b"".join(app({"PATH_INFO": "/", "REQUEST_METHOD": "GET"}, start))
+        self.assertIn(b'data-formats="pdf,txt,wav,png"', page)
+        self.assertNotIn(b"video/mp4", page)
+        event = {"PATH_INFO": "/v1/collections/manuals/uploads", "REQUEST_METHOD": "POST",
+                 "CONTENT_TYPE": "Video/MP4; charset=binary", "CONTENT_LENGTH": "50",
+                 "wsgi.input": stream}
+        result = b"".join(app(event, start))
+        self.assertEqual(start.call_args.args[0], "415 Unsupported Media Type")
+        self.assertEqual(json.loads(result), {"error_code": "unsupported_video"})
+        stream.read.assert_not_called()
+        self.assertEqual(storage.mock_calls, [])
+        access.can_upload.return_value = False
+        app(event, start)
+        self.assertEqual(start.call_args.args[0], "403 Forbidden")
+        stream.read.assert_not_called()
+        self.assertEqual(storage.mock_calls, [])
+
     def test_profile_is_explicit_and_rejects_unimplemented_types(self):
         self.assertEqual(admitted({}), DEFAULT)
         self.assertEqual(admitted({"FOUNDRY_T41_PRIVATE_BLOB_FORMATS": "pdf,txt"}), PROFILE)

@@ -112,6 +112,8 @@ def upload_routes(fallback, tokens, access, service, entries, *, private_pdf=Fal
             size = env.get("CONTENT_LENGTH", "")
             if private_pdf:
                 media_type = env.get("CONTENT_TYPE", "").split(";", 1)[0].strip().lower()
+                if "mp4" not in private_formats and media_type.startswith("video/"):
+                    return send("415 Unsupported Media Type", {"error_code": "unsupported_video"})
                 media = from_media_type(media_type, private_formats)
                 if media is None:
                     return send("415 Unsupported Media Type", {"error": "pdf_required" if private_formats == DEFAULT else "unsupported_private_type"})

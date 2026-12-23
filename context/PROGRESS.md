@@ -1,5 +1,17 @@
 # Progress and release checklist
 
+**Current local handoff (T36/T41, 2026-12-23).** The original T36 offline
+benchmark now covers 24 of 26 answerable citation sets. The five-modality
+release covers 23 of 23 after excluding all three video cases, with three of
+three abstentions and zero access blockers. Hosted semantic review remains open.
+For T41, the current-release private upload profile excludes MP4. Its browser
+omits video from the file picker and blocks selected video, and its API returns
+HTTP 415 with `error_code: unsupported_video` before reading the request body
+or writing to Blob Storage. Historical six-modality checks still require the
+explicit MP4 profile. All 506 local tests passed, including the Blob emulator
+and terminal TLS test. Integrate the local guard with the five-modality staging
+candidate and verify the resulting release before live acceptance.
+
 **Local candidate follow-up (T36/T38, 2026-12-23).** The original benchmark
 now returns authorized quotes for 26 of 26 answerable cases, with 22 complete
 citation sets, both mixed-case sources, three of three required abstentions and
