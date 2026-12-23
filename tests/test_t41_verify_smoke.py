@@ -132,3 +132,14 @@ class T41ReceiptTests(unittest.TestCase):
         traces.append({**traces[-1], "outcome": "denied", "trace_id": "7"*32})
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             self.check()
+
+    def test_rejects_reused_source_and_duplicate_publication_ids(self):
+        first, second, *_ = self.body["modalities"]
+        second["source_id"] = first["source_id"]
+        with self.assertRaisesRegex(ValueError, "reuse a source identity"):
+            self.check()
+        self.setUp()
+        ids = self.body["modalities"][0]["active_publication"]["evidence_ids"]
+        ids.append(ids[0])
+        with self.assertRaisesRegex(ValueError, "absent from active publication"):
+            self.check()

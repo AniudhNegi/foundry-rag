@@ -11,6 +11,7 @@ from urllib.request import Request, build_opener
 from .azure_models import _NoRedirect
 from .contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest
 from .provider_retry import retry_after_seconds
+from .operations import note_provider_http_failure
 
 _RESOURCE = re.compile(r"/subscriptions/[a-f0-9-]{36}/resourceGroups/[A-Za-z0-9_.()-]{1,90}/providers/Microsoft.VideoIndexer/accounts/([a-z0-9-]{3,50})")
 _GUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
@@ -127,9 +128,22 @@ class AzureVideoIndexer:
         match = _RESOURCE.fullmatch(resource_id) if isinstance(resource_id, str) else None
         if (not match or not _GUID.fullmatch(account_id) or not re.fullmatch(r"[a-z0-9]{3,24}", location)):
             raise ValueError("expected a pinned Video Indexer ARM account and private data endpoint")
-        self.resource_id, self.get_arm_token, self.checkpoints, self.wire = resource_id, get_arm_token, checkpoints, wire
+        self.resource_id, self.account_id = resource_id, account_id
+        self.get_arm_token, self.checkpoints, self.wire = get_arm_token, checkpoints, wire
         self.arm = "https://management.azure.com" + resource_id + f"/generateAccessToken?api-version={ARM_API_VERSION}"
         self.base = f"https://{match[1]}.api.videoindexer.ai/{location}/Accounts/{account_id}/Videos"
+
+    def _request(self, method, url, headers, body):
+        # Emit only the provider HTTP status and bounded retry hint, never the
+        # scoped token, URL, response body or raw video. In particular the
+        # submit caller still converts a failure to a terminal ambiguous write.
+        try:
+            status, payload = self.wire(method, url, headers, body)
+        except VideoIndexerError as error:
+            note_provider_http_failure(error.status, error.retry_after)
+            raise
+        note_provider_http_failure(status, None)
+        return status, payload
 
     def token(self, *, video_id=None):
         request = {"permissionType": "Reader" if video_id else "Contributor", "scope": "Video" if video_id else "Account"}
@@ -141,7 +155,7 @@ class AzureVideoIndexer:
             raise VideoIndexerError("ARM token unavailable") from None
         if not isinstance(token, str) or not token or not token.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in token):
             raise VideoIndexerError("invalid ARM token")
-        status, payload = self.wire("POST", self.arm, {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
+        status, payload = self._request("POST", self.arm, {"Authorization": "Bearer " + token, "Content-Type": "application/json"},
                                     json.dumps(request).encode())
         access = payload.get("accessToken") if isinstance(payload, dict) else None
         if (status != 200 or not isinstance(access, str) or not 1 <= len(access) <= 8192 or not access.isascii()
@@ -154,21 +168,33 @@ class AzureVideoIndexer:
             raise ValueError("invalid bounded MP4 input")
         key = digest("vi-source-v1", source_scope, sha256(raw).hexdigest(), self.resource_id, self.base)
         receipt = self.checkpoints.load(key)
+        intent_key = digest("vi-intent", key)
+        if receipt is None and self.checkpoints.load(intent_key) is not None:
+            # Old and ambiguous submit intents remain immutable. If another
+            # worker just committed its receipt, polling that receipt is safe.
+            receipt = self.checkpoints.load(key)
+            if receipt is None:
+                raise VideoIndexerError("prior video upload is unconfirmed", transient=True, retry_after=15)
         if receipt is None:
+            # Token acquisition cannot start indexing. Complete it before the
+            # create-only write fence so a failed token request cannot strand
+            # a new source with an unconfirmed upload that never happened.
+            # Concurrent token requests may occur; only the intent winner can
+            # submit, exactly as before. Prior intents are never cleared.
+            token = self.token()
             nonce = token_hex(16).encode("ascii")
-            if self.checkpoints.save(digest("vi-intent", key), nonce) != nonce:
+            if self.checkpoints.save(intent_key, nonce) != nonce:
                 receipt = self.checkpoints.load(key)
                 if receipt is None:
                     raise VideoIndexerError("prior video upload is unconfirmed", transient=True, retry_after=15)
             else:
-                token = self.token()
                 boundary = "foundry-" + token_hex(16)
                 body = (f'--{boundary}\r\nContent-Disposition: form-data; name="fileName"; filename="synthetic.mp4"\r\n'
                         f'Content-Type: video/mp4\r\n\r\n').encode() + raw + f'\r\n--{boundary}--\r\n'.encode()
                 url = self.base + "?" + urlencode({"accessToken": token, "name": key, "externalId": key,
                                                      "privacy": "Private", "streamingPreset": "NoStreaming"})
                 try:
-                    code, payload = self.wire("POST", url, {"Content-Type": "multipart/form-data; boundary=" + boundary}, body)
+                    code, payload = self._request("POST", url, {"Content-Type": "multipart/form-data; boundary=" + boundary}, body)
                 except VideoIndexerError:
                     raise VideoIndexerError("video submit failed or was ambiguous; a repeat submit is forbidden") from None
                 video_id = payload.get("id") if isinstance(payload, dict) else None
@@ -183,10 +209,11 @@ class AzureVideoIndexer:
             raise VideoIndexerError("invalid video receipt") from None
         url = self.base + "/" + video_id + "/Index?" + urlencode({"accessToken": self.token(video_id=video_id),
                                                                    "includeSummarizedInsights": "false"})
-        code, payload = self.wire("GET", url, {}, None)
+        code, payload = self._request("GET", url, {}, None)
         if code != 200 or not isinstance(payload, dict) or payload.get("id") != video_id:
             raise VideoIndexerError("video index did not match its receipt")
-        if not isinstance(payload.get("privacyMode", "Private"), str) or payload.get("privacyMode", "Private").lower() != "private":
+        if (not isinstance(payload.get("accountId"), str) or payload["accountId"].lower() != self.account_id
+                or not isinstance(payload.get("privacyMode"), str) or payload["privacyMode"].lower() != "private"):
             raise VideoIndexerError("video indexing did not preserve private mode")
         if payload.get("state") in {"Uploaded", "Processing"}:
             raise VideoIndexerPending("video indexing pending", transient=True, retry_after=30)

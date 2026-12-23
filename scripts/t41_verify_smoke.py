@@ -122,6 +122,7 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
     if len(rows) != len(MODALITIES) or {r["modality"] for r in rows} != MODALITIES:
         raise ValueError("all six modality receipts are required")
     observed = set()
+    sources = set()
     for row in rows:
         modality = row["modality"]
         source, version, tenant = (row.get(k, "") for k in ("source_id", "source_version", "tenant"))
@@ -134,6 +135,9 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
                 or row.get("outside_reader_http") != 404 or row.get("revoked_answer_http") != 404
                 or row.get("revoked_preview_http") != 404 or row.get("restricted_model_context_absent") is not True):
             raise ValueError("missing live publication or authorization evidence: " + modality)
+        if (tenant, source) in sources:
+            raise ValueError("modality receipts reuse a source identity")
+        sources.add((tenant, source))
         scope = f"/v1/collections/synthetic-t22/sources/{source}/citations/"
         claim, preview = row.get("claim", {}), row.get("preview", {})
         loc = claim.get("locator", {})
@@ -153,6 +157,7 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
         ids = active.get("evidence_ids")
         if (active.get("version_key") != version_key or active.get("version") != version
                 or not isinstance(ids, list) or not all(isinstance(i, str) and HEX.fullmatch(i) for i in ids)
+                or len(set(ids)) != len(ids)
                 or url[len(scope):] not in ids):
             raise ValueError("citation absent from active publication: " + modality)
         traces = row.get("traces", [])
