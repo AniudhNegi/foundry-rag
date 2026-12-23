@@ -3,10 +3,13 @@
 from datetime import datetime, timezone
 import json
 import re
+import ssl
 import time
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, build_opener
+from urllib.parse import urlsplit
+from urllib.request import HTTPSHandler, Request, build_opener
 
+import certifi
 import jwt
 
 from .azure_models import _NoRedirect
@@ -30,11 +33,21 @@ def positive_id(value):
     return value
 
 
+def github_opener():
+    """Use the pinned public roots for GitHub and reject automatic redirects."""
+    context = ssl.create_default_context(cafile=certifi.where())
+    return build_opener(HTTPSHandler(context=context), _NoRedirect())
+
+
 def transport(method, url, headers, body=None):
     data = json.dumps(body).encode() if body is not None else None
     try:
         req = Request(url, method=method, headers=headers, data=data)
-        with build_opener(_NoRedirect()).open(req, timeout=5) as response:
+        target = urlsplit(url)
+        # Key Vault also uses this JSON transport. Leave its platform trust intact.
+        opener = (github_opener() if target.scheme == 'https' and target.netloc == 'api.github.com'
+                  else build_opener(_NoRedirect()))
+        with opener.open(req, timeout=5) as response:
             raw = response.read(1024 * 1024 + 1)
         if len(raw) > 1024 * 1024:
             raise ValueError

@@ -4,11 +4,11 @@ from dataclasses import dataclass
 import re
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
-from urllib.request import Request, build_opener
+from urllib.request import Request
 
 from .cosmos_scope import access_database
 from .contracts import digest, require_text
-from .github_app import GitHubDenied, GitHubUnavailable, _NoRedirect, positive_id
+from .github_app import GitHubDenied, GitHubUnavailable, github_opener, positive_id
 from .github_webhook import branch_name
 
 _SHA = re.compile(r'[a-f0-9]{40}')
@@ -65,13 +65,13 @@ def download_archive(repository_slug, commit, token, *, opener=None):
         raise ValueError('invalid verified GitHub repository name')
     if not isinstance(token, str) or not re.fullmatch(r'[A-Za-z0-9._~-]{1,4096}', token):
         raise ValueError('invalid installation credential')
-    opener = opener or build_opener(_NoRedirect())
     path = f'/{owner}/{repo}'
     start = Request(f'https://api.github.com/repos{path}/tarball/{commit}', headers={
         'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json',
         'X-GitHub-Api-Version': '2026-03-10', 'User-Agent': 'foundry-rag-snapshot',
     })
     try:
+        opener = github_opener() if opener is None else opener
         try:
             with opener.open(start, timeout=8):
                 raise ValueError('expected GitHub archive redirect')

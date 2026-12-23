@@ -1,7 +1,7 @@
 import json
 from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from email.message import Message
 
@@ -143,7 +143,9 @@ class SnapshotTests(TestCase):
             opener = Mock()
             opener.open.side_effect = [HTTPError('https://api.github.com', 302, 'Found', headers, None), res]
             if location == target:
-                self.assertEqual(download_archive('fixture/repo', FIRST, TOKEN, opener=opener), ARCHIVE)
+                with patch('foundry_rag.github_snapshot.github_opener', return_value=opener) as trusted:
+                    self.assertEqual(download_archive('fixture/repo', FIRST, TOKEN), ARCHIVE)
+                trusted.assert_called_once_with()
                 self.assertEqual(opener.open.call_count, 2)
                 first, second = (c.args[0] for c in opener.open.call_args_list)
                 self.assertEqual(first.get_header('Authorization'), 'Bearer ' + TOKEN)

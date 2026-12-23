@@ -2,14 +2,52 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+from importlib.metadata import version
+from pathlib import Path
+import ssl
 from unittest import TestCase
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+from urllib.request import HTTPSHandler
 
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import Encoding, PrivateFormat, NoEncryption
 import jwt
 
-from foundry_rag.github_app import GitHubApp, GitHubDenied, GitHubUnavailable, VaultSecrets, app_manifest
+from foundry_rag.github_app import (
+    GitHubApp, GitHubDenied, GitHubUnavailable, VaultSecrets, app_manifest, github_opener, transport,
+)
+
+
+class GitHubTransportTests(TestCase):
+    def test_pinned_bundle_loads_even_without_usable_os_trust(self):
+        root = Path(__file__).resolve().parents[1]
+        pin = f'certifi=={version("certifi")}'
+        self.assertIn(pin, (root / 'requirements-entra.txt').read_text().splitlines())
+        self.assertTrue(any(line.startswith(pin + ' --hash=sha256:') for line in
+                            (root / 'infra/t40-staging/functions-linux.lock').read_text().splitlines()))
+        with patch.dict('os.environ', {'SSL_CERT_FILE': '/missing-ca.pem', 'SSL_CERT_DIR': '/missing-ca-dir'}):
+            handler, = [h for h in github_opener().handlers if isinstance(h, HTTPSHandler)]
+        self.assertEqual(handler._context.verify_mode, ssl.CERT_REQUIRED)
+        self.assertTrue(handler._context.check_hostname)
+        self.assertGreater(handler._context.cert_store_stats()['x509_ca'], 23)
+
+    def test_github_uses_pinned_trust_and_key_vault_keeps_platform_trust(self):
+        with patch('foundry_rag.github_app.github_opener') as github, patch('foundry_rag.github_app.build_opener') as platform:
+            for opener in (github, platform):
+                opener.return_value.open.return_value.__enter__.return_value.read.return_value = b'{}'
+            self.assertEqual(transport('GET', 'https://api.github.com/app', {}), {})
+            self.assertEqual(transport('GET', 'https://fixturevault.vault.azure.net/', {}), {})
+            github.assert_called_once_with()
+            platform.assert_called_once()
+            self.assertEqual(github.return_value.open.call_args.args[0].host, 'api.github.com')
+            self.assertEqual(platform.return_value.open.call_args.args[0].host, 'fixturevault.vault.azure.net')
+
+    def test_missing_bundle_fails_closed_without_falling_back_to_platform(self):
+        with patch('foundry_rag.github_app.certifi.where', return_value='/missing-ca.pem'), \
+                patch('foundry_rag.github_app.build_opener') as platform:
+            with self.assertRaisesRegex(GitHubUnavailable, 'credential request unavailable'):
+                transport('GET', 'https://api.github.com/app', {})
+            platform.assert_not_called()
 
 
 class GitHubAppTests(TestCase):
