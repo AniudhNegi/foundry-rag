@@ -69,6 +69,29 @@ three abstentions. No unauthorized context was observed. The generated
 holdout and all 504 tests passed. A PDF table, two video frames and a
 repository citation remain open.
 
+## Five-modality semantic review
+
+The offline rerun at candidate `9fb5f487` covered every expected citation
+target in 23 of 23 in-scope answers, with three of three abstentions and zero
+access blockers. The full historical suite covered 24 of 26 answerable citation
+sets. All three video cases are deferred. Each of the 23 in-scope answer and
+evidence fingerprints matched the preceding local benchmark.
+
+Codex compared each returned quote and citation against its question and
+reference. This diagnostic review rated 23 of 23 grounded in quoted source
+text, 14 of 23 relevant, 9 of 23 correct with one ambiguous, and 9 of 23
+complete. Eight passed all four dimensions. Several answers quoted a
+heading, function signature or table header without giving the requested
+value. One response gave the requested value but added an unrelated citation.
+Another named multiple metrics without identifying which one met the question's
+definition. The mixed-source answer cited both sources but omitted required
+details from both.
+
+The restricted per-case record binds the diagnostic ratings to fingerprints
+from `extractive-access-v1`. It is an agent review. Formal human or hosted
+provider adjudication remains open, and no diagnostic rating is submitted
+as an authorized rubric verdict. T36 semantic acceptance remains open.
+
 The hosted prompt asks for all required evidence and abstention on partial
 support. After the model responds, the API rechecks authorization for every
 submitted chunk, including context the model did not cite. Version 3 changes

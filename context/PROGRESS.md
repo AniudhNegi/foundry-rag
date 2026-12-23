@@ -1,5 +1,15 @@
 # Progress and release checklist
 
+**Local semantic and operations follow-up (T36/T44–T46).** Candidate
+`9fb5f487` passed 515 local tests. All 23 current-scope citation sets passed,
+with three abstentions and zero access blockers. Codex reviewed the exact
+fingerprints and found eight of 23 answers met all four semantic dimensions.
+See [T36 evaluation](T36_ANSWER_EVALUATION.md). Formal semantic adjudication
+remains open. The three production parameter samples compile offline, and the
+operations and pilot records reflect the previous staging evidence and
+remaining gates. T44 needs the signed release record and assigned owners.
+T45 and T46 need live pilot and expansion evidence.
+
 **Current local handoff (T36/T41, 2026-12-23).** The original T36 offline
 benchmark now covers 24 of 26 answerable citation sets. The five-modality
 release covers 23 of 23 after excluding all three video cases, with three of
