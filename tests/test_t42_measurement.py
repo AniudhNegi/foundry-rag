@@ -89,3 +89,38 @@ class MeasurementTests(unittest.TestCase):
         self.assertEqual(result["cost"]["project_cap_paise"], 700000)
         self.assertEqual(result["cost"]["remaining_cap_paise"], 278691)
         self.assertFalse(result["deployment_authorized"])
+
+    def test_five_revised_cap_is_measurement_only_and_preserves_reserves(self):
+        row = receipt()
+        row.update(run="c41f00001", environment="staging",
+                   release_profile="five-modalities-video-parked")
+        row["cost"].update(project_cap_paise=750000, posted_paise=311511,
+                           project_cap_approval_sha256="1" * 64)
+        result = summarize(row)
+        self.assertEqual(result["cost"]["remaining_cap_paise"], 238489)
+        self.assertFalse(result["deployment_authorized"])
+        self.assertFalse(result["staging_signoff"])
+        row["cost"]["posted_paise"] = 550001
+        self.assertTrue(summarize(row)["cost"]["cap_exceeded"])
+        row["cost"]["posted_paise"] = 311511
+        for field, bad, restored in (("unsettled_reserve_paise", 149999, 150000),
+                                     ("tax_reserve_paise", 49999, 50000)):
+            row["cost"][field] = bad
+            with self.assertRaisesRegex(ValueError, "reserves"):
+                summarize(row)
+            row["cost"][field] = restored
+        row["cost"]["project_cap_approval_sha256"] = "0" * 64
+        with self.assertRaisesRegex(ValueError, "combined-run"):
+            summarize(row)
+        row["cost"]["project_cap_approval_sha256"] = "1" * 64
+        row["run"] = "c41local1"
+        with self.assertRaisesRegex(ValueError, "five-input"):
+            summarize(row)
+        row["run"] = "c41f00001"
+        row["release_profile"] = "six-modalities"
+        with self.assertRaisesRegex(ValueError, "five-input"):
+            summarize(row)
+        row["release_profile"] = "five-modalities-video-parked"
+        row["ingestions"][0]["modality"] = "video"
+        with self.assertRaisesRegex(ValueError, "five-input"):
+            summarize(row)

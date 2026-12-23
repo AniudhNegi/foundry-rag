@@ -1,5 +1,13 @@
 # Progress and release checklist
 
+**T42 measurement receipt compatibility (local only).** The numeric reporting
+validator now recognizes the owner-approved INR 7,500 five-input project cap
+only with the exact combined approval fingerprint, explicit video-deferred
+profile and full unsettled reserves. Historical caps remain unchanged and a
+measurement receipt never authorizes deployment or staging sign-off. All 535
+local tests ran, one skipped, zero failures. The final live load/cost/queue
+measurements and T41/T43 acceptance remain open.
+
 **T41–T43 staging budget-gate preparation (local only).** The owner approved a
 revised INR 7,500 project cap for the current five-input release only. The
 per-run ceiling remains INR 2,000 and the revised cap requires at least INR 1,500

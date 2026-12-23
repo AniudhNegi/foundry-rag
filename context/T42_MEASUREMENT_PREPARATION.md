@@ -25,8 +25,13 @@ run ID, `start_ms` and `end_ms` (UTC epoch milliseconds), approved `concurrency`
   a remaining backlog or missing samples is not a successful recovery.
 - `cost`: read-only Cost Management posted project `posted_paise`, conservative
   `unsettled_reserve_paise` and `tax_reserve_paise`, `currency` INR and `settled`
-  boolean. The sum is checked against the existing cumulative 500000-paise cap.
-  This is an observation, not a billing control or a spend approval.
+  boolean. The historical default is 500000 paise; an exact combined-run
+  approval fingerprint can select 700000, or 750000 for the current
+  `c41f...` five-input profile only (`release_profile` at record root must
+  be `five-modalities-video-parked`). Unsettled 750000 receipts preserve at
+  least 150000 paise prior reserve and 50000 paise tax reserve. This is an
+  observation, not a billing control or spend approval; the independent
+  launch gate still accounts for the full run allowance.
 
 Before a real T42 run: review the exact file sizes, durations and ingestion burst
 because T02 leaves those limits pending; use the already approved T38 staging

@@ -133,10 +133,20 @@ def summarize(record):
     projected = posted + reserve + tax
     if cost.get("currency") != "INR" or type(cost.get("settled")) is not bool:
         raise ValueError("expected INR cost receipt and settlement state")
-    cap = integer(cost.get("project_cap_paise", 500000), 500000, 700000)
-    if cap != 500000 and (cap != 700000 or not record["run"].startswith("c41")
+    cap = integer(cost.get("project_cap_paise", 500000), 500000, 750000)
+    if cap != 500000 and (cap not in {700000, 750000}
+                          or not record["run"].startswith("c41")
                           or not match(VERSION, cost.get("project_cap_approval_sha256"))):
         raise ValueError("revised cap requires exact combined-run approval evidence")
+    if cap == 750000:
+        # This is a measurement receipt, not spending authority. The revised
+        # budget is permitted only for the five-input, video-deferred run.
+        if (not re.fullmatch(r"c41f[a-z0-9]{4,8}", record["run"])
+                or record.get("release_profile") != "five-modalities-video-parked"
+                or "video" in modalities):
+            raise ValueError("revised cap requires five-input release evidence")
+        if not cost["settled"] and (reserve < 150000 or tax < 50000):
+            raise ValueError("unsettled revised cap requires full prior reserves")
     seconds = (stop - start) / 1000
     trace_set = record["run"]
     samples = {}

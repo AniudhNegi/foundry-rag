@@ -27,7 +27,8 @@ The current release must explicitly reject unsupported video before side effects
 
 1. Before requesting spend, verify teardown and temporary access removal for the
    prior run. Reconcile posted costs, tax, unsettled usage, a fresh itemized quote and
-   cleanup reserve against the ₹7,000 cumulative cap. Require a separate approved
+   cleanup reserve against the explicitly approved ₹7,500 current-scope cumulative
+   cap (historical ₹7,000 evidence remains unchanged). Require a separate approved
    staging scope and deadline. The prior ₹2,000 run allowance was specific to that
    run. Use the independently reviewed c41f inventory (134 expected resources, no Video Indexer or its nine video-only resource entries). Freeze the source SHA, CI, scanned digests, model versions, fixture hashes,
    identities, trace collection and independent exact-inventory teardown first.
