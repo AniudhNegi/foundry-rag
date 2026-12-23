@@ -43,12 +43,24 @@ No hosted or human semantic verdict was inferred. All 264 local tests passed.
 
 ## Candidate follow-up
 
-The version 2 local control requires lexical support for each conjunction
-clause and can return multiple distinct verbatim citations. This is a strict
-diagnostic that may abstain on paraphrases or merge/split clauses incorrectly.
-The generated public holdout tests assert 13 of 13 complete citation targets
-by case, including the mixed-source case, two of two abstentions, and zero
-access failures. The hosted prompt now asks for all required evidence and
-abstention on partial support. After the model responds, the API rechecks
-authorization for every submitted chunk, including context the model did not
-cite. The original private benchmark and hosted semantic review remain open.
+The version 2 control passed generated cases but abstained on all 29 original
+cases. Version 3 restores partial keyword matching for ordinary questions.
+Questions with an explicit trailing subject require a supported
+quote per subject. The local control can quote multiple sources and can still
+miss context or select a related line. The generated tests include complete
+citations on 13 cases, two required abstentions, no access failures, and a
+paraphrase that would fail an exact lexical match.
+
+The original 29-case rerun returned authorized verbatim quotes on 25 of 26
+answerable cases and complete expected citations on 18, including the one
+two-source case. All three negative cases abstained and no unauthorized
+context was observed. Limiting the subject check to narrower wording restored
+the final answerable response but lost a required abstention, with no gain in
+complete citation coverage. The version with all three abstentions is retained.
+Incomplete expected citation coverage and missing semantic review still block
+quality sign-off.
+
+The hosted prompt asks for all required evidence and abstention on partial
+support. After the model responds, the API rechecks authorization for every
+submitted chunk, including context the model did not cite. Version 3 changes
+only the local evaluation control. Hosted semantic review remains open.

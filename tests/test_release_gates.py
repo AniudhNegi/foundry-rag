@@ -69,6 +69,10 @@ class ReleaseGatesTests(TestCase):
                     self.assertEqual(report["citation_target_coverage"], len(gold.targets))
                 else:
                     self.assertTrue(reply.abstained)
+        marker = rows[0].text.split()[2].rstrip(":")
+        outcome, reply = item.local_answer(docs, scope, f"Which verified entry corresponds to {marker}?")
+        self.assertEqual([claim.evidence_id for claim in reply.claims], [rows[0].key])
+        self.assertTrue(all(scope.permits(row) for row in outcome.model_context))
         self.assertNotEqual(item.generate("different-seed")[0][0].key, rows[0].key)
         summary = item.stress("public-test-seed", documents_per_modality=4, requests=8, workers=2)
         self.assertEqual((summary["chunks"], summary["unauthorized_hits"], summary["queries"]), (28, 0, 8))

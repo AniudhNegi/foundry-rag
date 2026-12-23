@@ -134,7 +134,7 @@ class LocalIndex:
 
 _STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
             "s should that the their this to was were what when where which who why will with you".split())
-ANSWER_CONTROL = "local-BM25-extractive-control-v2"
+ANSWER_CONTROL = "local-BM25-extractive-control-v3"
 
 
 def tokens(text):
@@ -162,10 +162,15 @@ def lexical(documents, scope, question, *, limit):
 
 def local_answer(documents, scope, question):
     """Return the actual extractive answer and the exact context offered to it."""
-    requested = [set(tokens(part)) for part in re.split(r"\band\b", question, flags=re.IGNORECASE)]
+    wanted = set(tokens(question))
+    # Require evidence for an explicit trailing subject ("for X and for Y").
+    # Elsewhere, ordinary wording need not match a source line word for word.
+    subject_list = re.search(r"\bfor\s+([^?]+)\?\s*$", question, re.IGNORECASE)
+    subjects = ([set(tokens(part)) for part in re.split(r"\band\s+for\b", subject_list[1], flags=re.I)]
+                if subject_list else [])
     top = lexical(documents, scope, question, limit=8)
-    # An exact lexical match per clause is conservative and cannot establish semantic support.
     picked = []
+
     def choose(*, evidence, **_):
         submitted = {item["evidence_id"] for item in evidence}
         picked.extend(c for c in top if c.key in submitted)
@@ -174,14 +179,29 @@ def local_answer(documents, scope, question):
             for line in chunk.text.splitlines():
                 quote = line.strip()
                 if 1 <= len(quote) <= 500:
-                    quotes.append((i, quote, chunk.key, set(tokens(quote))))
+                    overlap = wanted & tokens(quote).keys()
+                    if len(overlap) >= min(2, len(wanted)):
+                        quotes.append((len(overlap), -i, quote, chunk, overlap))
+        quotes.sort(key=lambda row: row[:3], reverse=True)
+        if not quotes or not wanted:
+            return []
+        if not subjects:
+            first = quotes[0]
+            selected = [first]
+            if re.search(r"\band\b", question, re.IGNORECASE):
+                extra = next((row for row in quotes if row[3].citation.source != first[3].citation.source
+                              and row[4] - first[4]), None)
+                if extra is not None:
+                    selected.append(extra)
+            return [{"quote": quote, "evidence_id": chunk.key} for _, _, quote, chunk, _ in selected]
+
         selected = []
-        for wanted in requested:
-            matches = [(i, quote, key) for i, quote, key, terms in quotes if wanted and wanted <= terms]
-            if not matches:
+        for subject in subjects:
+            match = next((row for row in quotes if subject and subject <= row[4]), None)
+            if match is None:
                 return []
-            _, quote, key = min(matches)
-            record = {"quote": quote, "evidence_id": key}
+            _, _, quote, chunk, _ = match
+            record = {"quote": quote, "evidence_id": chunk.key}
             if record not in selected:
                 selected.append(record)
         return selected

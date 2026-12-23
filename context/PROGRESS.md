@@ -1,10 +1,11 @@
 # Progress and release checklist
 
-**Local candidate follow-up (T36/T38, 2026-12-23).** The generated benchmark
-checks mixed-source coverage and missing or restricted evidence abstention.
-Answer responses are suppressed if a submitted source loses access during
-generation. The dossier aggregates all observed access failures. Original
-private benchmark and hosted acceptance are pending. See the
+**Local candidate follow-up (T36/T38, 2026-12-23).** The original benchmark
+recovered from 0 to 25 of 26 answerable responses, with 18 complete citation
+sets, both mixed-case sources, three of three required abstentions and zero
+unauthorized context observed. The generated check passes. Responses are
+suppressed if a submitted source loses access during generation. Citation
+coverage and hosted semantic review remain below release evidence needs. See the
 [acceptance closeout plan](ACCEPTANCE_CLOSEOUT_PLAN.md) for owner decisions,
 alert delivery proof, validation sequencing and pilot gates. This work is
 isolated from frozen main and the current staging run.
