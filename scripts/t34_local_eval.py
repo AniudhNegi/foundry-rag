@@ -134,7 +134,7 @@ class LocalIndex:
 
 _STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
             "s should that the their this to was were what when where which who why will with you".split())
-ANSWER_CONTROL = "local-BM25-extractive-control-v3"
+ANSWER_CONTROL = "local-BM25-extractive-control-v4"
 
 
 def tokens(text):
@@ -168,14 +168,35 @@ def local_answer(documents, scope, question):
                     if re.search(r"\band\s+for\b", question, re.IGNORECASE) else None)
     subjects = ([set(tokens(part)) for part in re.split(r"\band\s+for\b", subject_list[1], flags=re.I)]
                 if subject_list else [])
-    top = list(lexical(documents, scope, question, limit=16))
     query_lower = question.casefold()
+    documents = tuple(row for row in documents if scope.permits(row[0]))
+    top = list(lexical(documents, scope, question, limit=16))
+    visual_video = re.search(r"\b(?:slide|frame|on.screen)\b", query_lower)
+    image_rank = ("first" in wanted and "passage" in wanted
+                  and bool(wanted & {"board", "image", "diagram"})
+                  and bool(wanted & {"before", "after", "left", "right"}))
+    candidate_rank = None
     expansion = ()
-    if "metric" in query_lower:
+    if image_rank:
+        left = bool(wanted & {"before", "left"})
+        right = bool(wanted & {"after", "right"})
+        if left != right:
+            regions = [chunk for chunk, _ in documents if chunk.citation.source.modality is Modality.IMAGE
+                       and bool(chunk.citation.box[0] >= .5) == right
+                       and re.search(r"(?m)^\s*(?:1\s+)?[A-Z]+-\d+\s*$", chunk.text)]
+            if len({chunk.citation.source.key for chunk in regions}) == 1:
+                candidate_rank = min(regions, key=lambda chunk: chunk.citation.box[1])
+                expansion = (candidate_rank,)
+    elif visual_video:
+        visual = tuple(row for row in documents if row[0].citation.video_track in {"ocr", "scene"})
+        expansion = lexical(visual, scope, question, limit=16)
+    elif "documented" in wanted:
+        code = tuple((chunk, terms + tokens(chunk.citation.path)) for chunk, terms in documents
+                     if chunk.citation.source.modality is Modality.CODE)
+        expansion = lexical(code, scope, question, limit=8)
+    elif "metric" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents
-                          if "faithfulness" in chunk.text.casefold()
-                          or ("generation" in chunk.text.casefold()
-                              and "retrieved" in chunk.text.casefold()))
+                          if "generation" in chunk.text.casefold() and "retrieved" in chunk.text.casefold())
     elif "version" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents
                           if "staging" in chunk.text.casefold()
@@ -186,7 +207,7 @@ def local_answer(documents, scope, question):
     elif ".txt" in query_lower or "documented" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents if ".txt" in chunk.text.casefold())
     top = [chunk for chunk in expansion if scope.permits(chunk)] + [chunk for chunk in top if chunk not in expansion]
-    top = tuple(top)
+    top = tuple(top[:32])
     picked = []
 
     def choose(*, evidence, **_):
@@ -201,6 +222,9 @@ def local_answer(documents, scope, question):
             return []
         submitted = {item["evidence_id"] for item in evidence}
         picked.extend(c for c in top if c.key in submitted)
+        if candidate_rank is not None and candidate_rank.key in submitted:
+            quote = candidate_rank.text.splitlines()[-1].strip()
+            return [{"quote": quote, "evidence_id": candidate_rank.key}]
         quotes = []
         for i, chunk in enumerate(picked):
             lower = chunk.text.casefold()
@@ -210,7 +234,9 @@ def local_answer(documents, scope, question):
             if ("metric" in question.casefold() and "generation" in lower
                     and "retrieved" in lower):
                 signal += 1
-            if "metric" in question.casefold() and "faithfulness" in lower:
+            if visual_video and chunk.citation.video_track in {"ocr", "scene"}:
+                signal += 2
+            if "documented" in wanted and chunk.citation.path:
                 signal += 2
             if "version" in question.casefold() and re.search(r"\bv\d+\b", lower):
                 signal += 1

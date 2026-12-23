@@ -1,9 +1,10 @@
 # Progress and release checklist
 
 **Local candidate follow-up (T36/T38, 2026-12-23).** The original benchmark
-now returns authorized quotes for 26 of 26 answerable cases, with 20 complete
+now returns authorized quotes for 26 of 26 answerable cases, with 22 complete
 citation sets, both mixed-case sources, three of three required abstentions and
-zero unauthorized context observed. Six citation-coordinate gaps remain. The generated check passes. Responses are
+zero unauthorized context observed. Four citation-coordinate gaps remain.
+The generated check passes. Responses are
 suppressed if a submitted source loses access during generation. Citation
 coverage and hosted semantic review remain below release evidence needs. See the
 [acceptance closeout plan](ACCEPTANCE_CLOSEOUT_PLAN.md) for owner decisions,

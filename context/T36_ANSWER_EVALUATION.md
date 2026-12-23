@@ -60,6 +60,15 @@ unsupported identifier questions. Six answerable cases still need citation
 coordinate or retrieval improvements. Missing semantic review and incomplete
 expected citation coverage block quality sign-off.
 
+Version 4 improves complete citations from 20 to 22 of 26 by selecting
+the ranked OCR region on the requested side of an image. It bounds the
+candidate pool, prioritizes visual tracks for slide and frame questions,
+and removes the metric answer term from retrieval and scoring. The original
+run retained all 26 answerable responses, both mixed-case citations and all
+three abstentions. No unauthorized context was observed. The generated
+holdout and all 504 tests passed. A PDF table, two video frames and a
+repository citation remain open.
+
 The hosted prompt asks for all required evidence and abstention on partial
 support. After the model responds, the API rechecks authorization for every
 submitted chunk, including context the model did not cite. Version 3 changes

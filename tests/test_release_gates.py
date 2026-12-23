@@ -4,12 +4,34 @@ import sys
 from unittest import TestCase
 from unittest.mock import patch
 
+from foundry_rag.contracts import Citation, Chunk, Modality, SourceState, SourceVersion
 from foundry_rag.release_gates import PROPOSAL, VERSION, Sample, assess
+from foundry_rag.retrieval import Scope
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseGatesTests(TestCase):
+    def test_ranked_image_citation_uses_requested_side_and_authorized_region(self):
+        file = ROOT / "scripts/t38_release_evidence.py"
+        spec = spec_from_file_location("t38_image_fixture", file)
+        item = module_from_spec(spec)
+        with patch.object(sys, "path", [str(file.parent), *sys.path]):
+            spec.loader.exec_module(item)
+        allowed = SourceVersion("tenant", "board", "active", "read", Modality.IMAGE, SourceState.ACTIVE)
+        denied = SourceVersion("tenant", "private", "active", "deny", Modality.IMAGE, SourceState.ACTIVE)
+        pixels = {"image_width": 1000, "image_height": 500, "image_provenance": "ocr"}
+        rows = (
+            Chunk(Citation(allowed, box=(.1, .2, .2, .3), **pixels), 0, "OCR\nA-42", "ocr", "fixture"),
+            Chunk(Citation(allowed, box=(.6, .2, .7, .3), **pixels), 1, "OCR\n1 B-12", "ocr", "fixture"),
+            Chunk(Citation(denied, box=(.6, .1, .7, .2), **pixels), 0, "OCR\nZ-99", "ocr", "fixture"),
+        )
+        docs = tuple((row, item.tokens(row.text)) for row in rows)
+        outcome, reply = item.local_answer(docs, Scope("tenant", (allowed,)),
+                                           "Which passage ranks first on the right side of the board?")
+        self.assertEqual([claim.evidence_id for claim in reply.claims], [rows[1].key])
+        self.assertEqual(outcome.model_context, (rows[1],))
+
     def test_local_results_do_not_become_staging_or_authorize_a_release(self):
         report = assess({
             "unauthorized_context_count": Sample(0, 1000, "local", "fixture"),
