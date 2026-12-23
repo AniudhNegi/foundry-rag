@@ -53,6 +53,26 @@ class JobRestoreTests(unittest.TestCase):
         self.assertEqual(result["jobs_restored"],1)
         self.assertNotIn("_etag",self.destination)
 
+    def test_exact_ready_current_reconciliation_reason_is_preserved(self):
+        from hashlib import sha256
+        self.original["reconciliation_reason"] = "current"
+        result = self.execute()
+        expected = {k:v for k,v in self.original.items() if k != "_etag"}
+        self.assertEqual(self.destination, expected)
+        self.assertEqual(result["job_manifest_hash"], sha256(json.dumps(
+            expected, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest())
+
+    def test_unknown_or_mismatched_reconciliation_reason_is_rejected_before_write(self):
+        for status, reason in (("ready", "arbitrary"), ("ready", "superseded"),
+                               ("ready", None), ("queued", "current"),
+                               ("failed", "current"), ("failed", "source_unavailable")):
+            with self.subTest(status=status, reason=reason):
+                self.original.update(status=status, reconciliation_reason=reason)
+                with self.assertRaisesRegex(RecoveryError, "unreviewed job reconciliation state"):
+                    self.execute()
+        self.assertIsNone(self.destination)
+        self.assertNotIn("POST", [m for m,_ in self.calls])
+
     def test_existing_target_never_overwrites(self):
         self.destination={"unrelated":"row"}
         with self.assertRaisesRegex(RecoveryError,"already exists"):

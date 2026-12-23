@@ -85,6 +85,13 @@ def restore_job(scope: Scope, pin: JobPin, *, expected_group, get_token,
     # Fail closed on unknown application fields (never snapshot arbitrary
     # sensitive content). Cosmos-generated system metadata is not job state.
     allowed = set(expected) | {"status", "reconciled", "current_version", "current_etag"}
+    # ArtifactCleaner._state marks the active current source job ready/current.
+    # Preserve that exact metadata when present, but never restore a failed,
+    # superseded, fabricated or mismatched reconciliation reason.
+    if "reconciliation_reason" in row:
+        if row["status"] != "ready" or row["reconciliation_reason"] != "current":
+            raise RecoveryError("unreviewed job reconciliation state")
+        allowed.add("reconciliation_reason")
     system = {"_rid", "_self", "_etag", "_attachments", "_ts"}
     if set(row) - allowed - system:
         raise RecoveryError("unreviewed job fields")

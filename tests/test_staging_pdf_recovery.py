@@ -43,7 +43,7 @@ class RecoveryFixture(TestCase):
                           reconciled=True,reconcile_epoch=2,current_version=self.pin.version,
                           current_etag=self.pin.etag,status="ready")
         job={**self.binding,"id":key,"version":self.pin.version,"etag":self.pin.etag,
-             "pipeline":self.pin.pipeline,"ttl":-1}
+             "pipeline":self.pin.pipeline,"ttl":-1,"reconciliation_reason":"current"}
         desired=dict(tenant_id=self.pin.tenant,source_id=source,version=self.pin.version,
                      access_policy_id="synthetic-t22",modality="pdf",input_etag=self.pin.etag,
                      pipeline=self.pin.pipeline,epoch=2)
