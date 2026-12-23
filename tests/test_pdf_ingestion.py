@@ -88,3 +88,29 @@ class PdfIngestionTests(TestCase):
             self.assertEqual(self.run_job(checkpoints_for=checkpoint), "published")
         self.assertTrue(any(chunk.citation.page == 2 and "1.29" in chunk.text
                             for chunk in self.publishes[0]))
+
+    def test_only_exact_recovery_target_opts_into_visibility_poll(self):
+        from unittest.mock import patch
+        from foundry_rag.pdf_ingestion import private_pdf_processor
+        common = {
+            "FOUNDRY_COSMOS_ENDPOINT": "https://fdrt40-c41local1.documents.azure.com",
+            "FOUNDRY_SEARCH_ENDPOINT": "https://fdrt40-c41local1.search.windows.net",
+            "FOUNDRY_BLOB_ENDPOINT": "https://fdrt40c41local1.blob.core.windows.net",
+            "FOUNDRY_SEARCH_INDEX": "synthetic-t22",
+            "FOUNDRY_EMBEDDING_VERSION": "text-embedding-3-small",
+            "FOUNDRY_OPENAI_ENDPOINT": "https://fixture.openai.azure.com",
+            "FOUNDRY_EMBEDDING_DEPLOYMENT": "foundry-rag-embedding-dev",
+            "FOUNDRY_ANSWER_DEPLOYMENT": "foundry-rag-answer-dev",
+        }
+        def invoke(settings, database):
+            access = SimpleNamespace(endpoint=common["FOUNDRY_COSMOS_ENDPOINT"], database=database)
+            return private_pdf_processor(settings, object(), access, token_for=lambda _:lambda:"fixture-token")
+        with patch("foundry_rag.pdf_ingestion.AzureSearchPublisher") as factory:
+            self.assertTrue(callable(invoke(common, "foundry-operations")))
+            self.assertEqual(factory.call_args.kwargs["visibility_delays"], ())
+            scope = {**common, "FOUNDRY_COSMOS_DATABASE":"foundry-recovery-c41local1",
+                     "FOUNDRY_T43_RECOVERY_RUN":"c41local1", "FOUNDRY_SEARCH_INDEX":"synthetic-t43-c41local1"}
+            self.assertTrue(callable(invoke(scope, "foundry-recovery-c41local1")))
+            self.assertEqual(factory.call_args.kwargs["visibility_delays"], (1,2,4,8,15))
+            with self.assertRaises(ValueError):
+                invoke(common, "foundry-recovery-c41local1")

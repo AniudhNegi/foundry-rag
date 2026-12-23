@@ -2,8 +2,9 @@
 
 from dataclasses import asdict
 import json
+from time import sleep
 
-from .azure_search import SearchError, _SearchClient
+from .azure_search import SearchError, _SearchClient, _post_json
 from .contracts import Chunk, SourceState, SourceVersion
 from .publication import publish
 from .retrieval import odata
@@ -113,6 +114,12 @@ class _VersionIndex:
 class AzureSearchPublisher(_SearchClient):
     """Use an ingestion identity, a leased staged version and an atomic publication store."""
 
+    def __init__(self, config, get_token, *, post_json=_post_json,
+                 visibility_delays=(), visibility_wait=sleep):
+        super().__init__(config, get_token, post_json=post_json)
+        self.visibility_delays = visibility_delays
+        self.visibility_wait = visibility_wait
+
     def publish(self, source, chunks, *, batch_size, embed, publication, expected_revision):
         if not isinstance(source, SourceVersion) or source.state is not SourceState.STAGED:
             raise SearchError("Search writes require a staged source")
@@ -125,4 +132,5 @@ class AzureSearchPublisher(_SearchClient):
         return publish(source, chunks, dimensions=self.config.dimensions,
                        embedding_version=self.config.embedding_version, batch_size=batch_size,
                        embed=embed, index=index, publication=publication,
-                       expected_revision=expected_revision)
+                       expected_revision=expected_revision, visibility_delays=self.visibility_delays,
+                       visibility_wait=self.visibility_wait)

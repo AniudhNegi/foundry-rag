@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import isfinite
+from time import sleep
 
 from .contracts import Chunk, SourceState, SourceVersion
 
@@ -22,7 +23,7 @@ class IndexedChunk:
 
 
 def publish(source, chunks, *, dimensions, embedding_version, batch_size, embed, index,
-            publication, expected_revision):
+            publication, expected_revision, visibility_delays=(), visibility_wait=sleep):
     """Stage verified chunks then atomically activate using a publication CAS.
 
     Index methods: present_ids(key, embedding_version), upsert(records) returning
@@ -39,6 +40,13 @@ def publish(source, chunks, *, dimensions, embedding_version, batch_size, embed,
         raise ValueError("batch size and embedding dimension must be positive integers")
     if not isinstance(embedding_version, str) or not embedding_version.strip():
         raise ValueError("embedding version required")
+    # Default is one immediate post-write observation. A reviewed caller may
+    # request at most five additional read-only observations / 30s total wait.
+    # Provider request timeouts remain separately bounded by the index adapter.
+    if (not isinstance(visibility_delays, tuple) or len(visibility_delays) > 5
+            or any(type(delay) is not int or delay < 1 for delay in visibility_delays)
+            or sum(visibility_delays) > 30 or not callable(visibility_wait)):
+        raise ValueError("visibility polling is outside the bounded policy")
 
     manifest = {}
     for chunk in chunks:
@@ -72,12 +80,19 @@ def publish(source, chunks, *, dimensions, embedding_version, batch_size, embed,
         if set(statuses) != set(ids) or any(statuses[key] is not True for key in ids):
             raise PublicationError("one or more index writes failed; previous version remains active")
 
-    observed = set(index.present_ids(source.key, embedding_version))
-    if not observed <= expected:
-        raise PublicationError("indexed IDs do not match staged manifest")
-    if observed != expected:
-        # Accepted writes can temporarily be absent from the searchable view.
-        # Never promote a partial or unverified version.
+    # Accepted writes may not be immediately searchable. Only repeat exact
+    # verified reads, never re-enter embedding, upsert or preview publication.
+    # Adapter read tokens retain their authorization/cutoff checks; pointer CAS
+    # below still checks the current fence. Any unexpected row is terminal.
+    for delay in (0, *visibility_delays):
+        if delay:
+            visibility_wait(delay)
+        observed = set(index.present_ids(source.key, embedding_version))
+        if not observed <= expected:
+            raise PublicationError("indexed IDs do not match staged manifest")
+        if observed == expected:
+            break
+    else:
         raise PublicationNotVisible("indexed IDs do not match staged manifest yet")
     if not publication.activate(source, expected_revision, frozenset(expected), embedding_version):
         raise PublicationError("source was revoked or publication revision changed")

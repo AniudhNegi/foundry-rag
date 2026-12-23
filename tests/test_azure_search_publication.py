@@ -127,3 +127,28 @@ class AzureSearchPublicationTests(unittest.TestCase):
         with self.assertRaisesRegex(PublicationError, "do not match"):
             self.run_publish()
         self.assertEqual(self.active, "v1")
+
+    def test_poll_visibility_rechecks_gated_search_token_before_reads(self):
+        original = self.post
+        sleeps = []
+        tokens = []
+        def token():
+            tokens.append(True)
+            if sleeps:
+                raise RuntimeError("recovery maintenance cutoff reached")
+            return "worker-token"
+        def lag(url, body, token, timeout):
+            response = original(url, body, token, timeout)
+            if "/search.post.search?" in url:
+                return {"value": []}
+            return response
+        self.search.get_token = token
+        self.search.post_json = lag
+        self.search.visibility_delays = (1,2)
+        self.search.visibility_wait = sleeps.append
+        with self.assertRaisesRegex(SearchError, "acquire an Entra token"):
+            self.run_publish()
+        self.assertEqual(sleeps, [1])
+        self.assertEqual(len(tokens), 5)  # baseline + 2 writes + read + guarded retry
+        self.assertEqual(self.write_ids, [c.key for c in self.chunks])
+        self.assertEqual(self.active, "v1")

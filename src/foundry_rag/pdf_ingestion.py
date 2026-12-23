@@ -8,7 +8,7 @@ from azure.core import MatchConditions
 from pypdf import PdfReader, __version__
 from pypdf.errors import PdfReadError
 
-from .cosmos_scope import access_database
+from .cosmos_scope import PRIMARY, access_database, database_from_settings
 from .azure_blob_writer import AzureBlobWriter
 from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
@@ -125,9 +125,15 @@ def private_pdf_processor(settings, blobs, access, *, token_for=None):
     dims = int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536"))
     config = SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
                           dims, settings["FOUNDRY_EMBEDDING_VERSION"])
-    writer = AzureSearchPublisher(config, token("https://search.azure.com"))
+    recovery = access_database(access) != PRIMARY
+    # Only the isolated, manually gated T43 recovery target polls visibility
+    # inline. Ordinary workers retain existing Durable retry behavior.
+    if recovery and database_from_settings(settings) != access_database(access):
+        raise ValueError("recovery publication scope differs from pinned settings")
+    writer = AzureSearchPublisher(config, token("https://search.azure.com"),
+                                  visibility_delays=(1, 2, 4, 8, 15) if recovery else ())
     writer.reconciled = settings.get("FOUNDRY_T25_RECONCILE") == "1"
-    derived = AzureBlobWriter(settings["FOUNDRY_BLOB_ENDPOINT"], "derived-t43" if access_database(access) != "foundry-operations" else "derived", token("https://storage.azure.com/"))
+    derived = AzureBlobWriter(settings["FOUNDRY_BLOB_ENDPOINT"], "derived-t43" if recovery else "derived", token("https://storage.azure.com/"))
     models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dims),

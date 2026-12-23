@@ -46,11 +46,11 @@ class PublicationTests(unittest.TestCase):
         self.index = MemoryIndex()
         self.catalog = MemoryPublication()
 
-    def run_publish(self, embed=lambda texts: [[0.1, 0.2] for _ in texts]):
+    def run_publish(self, embed=lambda texts: [[0.1, 0.2] for _ in texts], **options):
         return publish(
             self.source, self.chunks, dimensions=2, embedding_version="fixture-v1",
             batch_size=2, embed=embed, index=self.index, publication=self.catalog,
-            expected_revision="v1",
+            expected_revision="v1", **options,
         )
 
     def test_partial_upsert_keeps_old_pointer_then_replay_repairs(self):
@@ -111,3 +111,59 @@ class PublicationTests(unittest.TestCase):
             self.run_publish()
         self.assertNotIsInstance(caught.exception, PublicationNotVisible)
         self.assertEqual(self.catalog.active, "v1")
+
+    def test_opt_in_delayed_visibility_repeats_only_verified_reads(self):
+        present = self.index.present_ids
+        sleeps = []
+        embeddings = []
+        reads = []
+        def visibility(key, version):
+            rows = present(key, version)
+            reads.append(len(rows))
+            return set() if self.index.calls and len(sleeps) < 2 else rows
+        self.index.present_ids = visibility
+        def embed(texts):
+            embeddings.extend(texts)
+            return [[0.1, 0.2] for _ in texts]
+        self.assertEqual(self.run_publish(embed, visibility_delays=(1, 2, 4),
+                                        visibility_wait=sleeps.append), {c.key for c in self.chunks})
+        self.assertEqual(sleeps, [1, 2])
+        self.assertEqual(len(reads), 4)
+        self.assertEqual(self.index.calls, [c.key for c in self.chunks])
+        self.assertEqual(embeddings, [c.text for c in self.chunks])
+        self.assertEqual(self.catalog.active, "v2")
+
+    def test_opt_in_visibility_exhaustion_never_promotes_or_rewrites(self):
+        sleeps = []
+        self.index.present_ids = lambda *_: set()
+        with self.assertRaises(PublicationNotVisible):
+            self.run_publish(visibility_delays=(1, 2, 4), visibility_wait=sleeps.append)
+        self.assertEqual(sleeps, [1, 2, 4])
+        self.assertEqual(self.index.calls, [c.key for c in self.chunks])
+        self.assertEqual(self.catalog.active, "v1")
+
+    def test_unexpected_row_after_lag_aborts_immediately(self):
+        sleeps = []
+        self.index.present_ids = lambda *_: {"unexpected"} if sleeps else set()
+        with self.assertRaises(PublicationError) as error:
+            self.run_publish(visibility_delays=(1, 2, 4), visibility_wait=sleeps.append)
+        self.assertNotIsInstance(error.exception, PublicationNotVisible)
+        self.assertEqual(sleeps, [1])
+        self.assertEqual(self.index.calls, [c.key for c in self.chunks])
+        self.assertEqual(self.catalog.active, "v1")
+
+    def test_revoked_pointer_cannot_activate_after_visibility_catches_up(self):
+        present = self.index.present_ids
+        self.index.present_ids = lambda k,v: present(k,v) if not self.catalog.allowed else set()
+        def revoked(_):
+            self.catalog.allowed = False
+        with self.assertRaisesRegex(PublicationError, "revoked"):
+            self.run_publish(visibility_delays=(1,), visibility_wait=revoked)
+        self.assertEqual(self.catalog.active, "v1")
+        self.assertEqual(self.index.calls, [c.key for c in self.chunks])
+
+    def test_invalid_poll_budget_rejected_before_writes(self):
+        for delays in ([1], (0,), (31,), (1,1,1,1,1,1), (True,)):
+            with self.assertRaisesRegex(ValueError, "bounded policy"):
+                self.run_publish(visibility_delays=delays)
+        self.assertEqual(self.index.calls, [])
