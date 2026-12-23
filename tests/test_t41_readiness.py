@@ -63,6 +63,13 @@ class TestT41Readiness(unittest.TestCase):
                    mp4_upload_http=415, mp4_error_code="unsupported_video", mp4_job_count=0, mp4_blob_count=0,
                    mp4_event_count=0)
         self.assertTrue(self.check())
+        # Guard direct callers too: a forged 95-minute record is not ready.
+        from dataclasses import replace
+        original = self.run
+        self.run = replace(original, cleanup=(datetime.fromisoformat(original.expires) - timedelta(minutes=95)).isoformat())
+        with self.assertRaisesRegex(ValueError, "insufficient time"):
+            self.check()
+        self.run = original
         for field, value in (("function_blob_formats", "pdf,txt,wav,png,mp4"), ("mp4_upload_http", 200),
                              ("mp4_event_count", 1), ("mp4_error_code", "validation_error"),
                              ("video_provider_count", 1)):

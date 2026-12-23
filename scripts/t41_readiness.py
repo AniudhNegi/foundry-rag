@@ -44,7 +44,8 @@ def verify(*, run, manifest_pin, commit, release_pin, fixture_pin, observations,
         raise ValueError("exact manifest, release, fixture and commit pins required")
     started, cleanup, expires = map(utc, (run.started, run.cleanup, run.expires))
     now = utc(now)
-    if expires - cleanup < timedelta(minutes=90) or not started <= now < cleanup - timedelta(minutes=15):
+    minimum_cleanup = 100 if run_type_for(run.run_id) is FiveModalityStagingRun else 90
+    if expires - cleanup < timedelta(minutes=minimum_cleanup) or not started <= now < cleanup - timedelta(minutes=15):
         raise ValueError("insufficient time for the live test and independent teardown")
     if set(observations) != checks_for(run):
         raise ValueError("missing or unexpected T41 staging readiness checks")
