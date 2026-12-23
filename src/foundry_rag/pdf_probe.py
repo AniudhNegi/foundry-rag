@@ -99,7 +99,7 @@ def main():
     try:
         from pypdf import PdfReader, __version__
     except ImportError:
-        parser.error("Install the optional local PDF dependency: pypdf>=6,<7")
+        parser.error("Install the optional local PDF dependency: pypdf==7.2.0")
     with args.pdf.open("rb") as stream:
         version = hashlib.sha256()
         for block in iter(lambda: stream.read(1024 * 1024), b""):

@@ -7,7 +7,7 @@ gates. The resolved preview is a physical page number, not a browser endpoint.
 
 ```sh
 python3 -m venv .venv
-.venv/bin/python -m pip install 'pypdf>=6,<7'
+.venv/bin/python -m pip install 'pypdf==7.2.0'
 PYTHONPATH=src .venv/bin/python -m foundry_rag.pdf_probe /path/to/local.pdf \
   --key-column Item --key B --value-column Rating
 ```

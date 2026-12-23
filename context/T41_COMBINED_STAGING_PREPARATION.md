@@ -48,3 +48,14 @@ do not use live app's authorization records as a restore shortcut.
 No Azure resources or production deployment were created by these
 preparations. Staging sign-off remains pending until authentic live
 observations and teardown are verified.
+
+## Security scan remediation (2026-12-23)
+
+Combined source `cd6a0a3` passed 431 local tests and hosted CI, but the
+updated Grype database blocked API and worker image release on pypdf 6.21.4
+(GHSA-vxwm-8m4v-3m2w). The scanner identifies 7.2.0 as fixed. All runtime,
+local and hash-locked Functions requirements are updated together; the
+patched dependency directory scans with no high/critical matches on the
+updated database, and 431 local tests pass including the Blob emulator.
+The full exact-source release image and hosted CI checks must pass before
+any metered deployment. The scan policy remains fail closed.

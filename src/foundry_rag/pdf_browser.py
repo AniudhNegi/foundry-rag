@@ -353,7 +353,7 @@ def handler_for(session):
                         "No readable text was found. This browser demo does not run OCR.")
                 return self._json(422, {"error": message if message in safe else "Could not process that request."})
             except ImportError:
-                return self._json(503, {"error": "Install the optional PDF reader: pypdf>=6,<7."})
+                return self._json(503, {"error": "Install the optional PDF reader: pypdf==7.2.0."})
 
     return Handler
 

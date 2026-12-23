@@ -25,6 +25,12 @@ if report.get("source") is None or not isinstance(matches, list):
     raise ValueError("scanner did not return image evidence")
 counts = Counter(row["vulnerability"]["severity"].lower() for row in matches)
 print(sys.argv[2], sys.argv[3], dict(sorted(counts.items())))
+for row in matches:
+    vuln = row["vulnerability"]
+    if vuln["severity"].lower() in ("critical", "high"):
+        artifact = row["artifact"]
+        print("blocking advisory:", vuln["id"], artifact["name"], artifact["version"],
+              "fix:", vuln.get("fix", {}).get("versions", []))
 sys.exit(1 if counts["critical"] or counts["high"] else 0)
 PY
   then
