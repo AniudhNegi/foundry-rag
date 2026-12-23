@@ -213,7 +213,27 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertEqual(fc["runtime"], {"name": "python", "version": "3.12"})
         self.assertNotIn("alwaysReady", fc["scaleAndConcurrency"])
         self.assertEqual(fc["deployment"]["storage"]["authentication"]["type"], "UserAssignedIdentity")
-        settings = json.dumps(p["siteConfig"]["appSettings"])
+        app_settings = p["siteConfig"]["appSettings"]
+        # Compiled concat starts with the unconditional app settings. All five
+        # PDF/text/media profiles must receive the identical keyless host URIs.
+        common_settings = app_settings.split("if(contains(parameters('privateBlobFormats'), 'wav')", 1)[0]
+        self.assertNotEqual(common_settings, app_settings)
+        self.assertEqual(t["variables"]["hostStorage"], "[format('fdrt40fn{0}', parameters('runId'))]")
+        self.assertEqual(t["variables"]["suffix"], "[environment().suffixes.storage]")
+        for service in ("blob", "queue", "table"):
+            name = f"AzureWebJobsStorage__{service}ServiceUri"
+            exact = (f"createObject('name', '{name}', 'value', "
+                     f"format('https://{{0}}.{service}.{{1}}', variables('hostStorage'), variables('suffix')))")
+            self.assertIn(exact, common_settings)
+            self.assertEqual(app_settings.count(name), 1)
+        self.assertIn("createObject('name', 'AzureWebJobsStorage__accountName', 'value', variables('hostStorage'))", common_settings)
+        self.assertIn("createObject('name', 'AzureWebJobsStorage__credential', 'value', 'managedidentity')", common_settings)
+        self.assertIn("AzureWebJobsStorage__clientId", common_settings)
+        self.assertNotIn("createObject('name', 'AzureWebJobsStorage',", app_settings)
+        self.assertNotIn("listKeys", json.dumps(t))
+        plan = next(x for x in t["resources"] if x["type"] == "Microsoft.Web/serverfarms")
+        self.assertEqual(plan["sku"], {"name": "FC1", "tier": "FlexConsumption"})
+        settings = json.dumps(app_settings)
         self.assertIn("FOUNDRY_T40_QUEUE_SESSIONS", settings)
         self.assertIn("FOUNDRY_T41_PRIVATE_BLOB_FORMATS", settings)
         self.assertIn("synthetic-t41-text-v1", json.dumps(t["variables"]))

@@ -78,6 +78,11 @@ resource durable 'Microsoft.Web/sites@2024-04-01' = if (startable) {
       appSettings: concat([
         { name: 'AZURE_CLIENT_ID', value: worker.properties.clientId }
         { name: 'AzureWebJobsStorage__accountName', value: hostStorage }
+        // Explicit identity-based host endpoints let Flex trigger scaling resolve
+        // all three private services without relying on account-name inference.
+        { name: 'AzureWebJobsStorage__blobServiceUri', value: 'https://${hostStorage}.blob.${suffix}' }
+        { name: 'AzureWebJobsStorage__queueServiceUri', value: 'https://${hostStorage}.queue.${suffix}' }
+        { name: 'AzureWebJobsStorage__tableServiceUri', value: 'https://${hostStorage}.table.${suffix}' }
         { name: 'AzureWebJobsStorage__credential', value: 'managedidentity' }
         { name: 'AzureWebJobsStorage__clientId', value: worker.properties.clientId }
         { name: 'AzureFunctionsJobHost__extensions__durableTask__hubName', value: 'FoundryT40${runId}' }
