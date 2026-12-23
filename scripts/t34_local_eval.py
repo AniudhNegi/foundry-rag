@@ -134,7 +134,7 @@ class LocalIndex:
 
 _STOP = set("a about an and are as at be by can did do does for from had has have how in is it of on or "
             "s should that the their this to was were what when where which who why will with you".split())
-ANSWER_CONTROL = "local-BM25-extractive-control-v5"
+ANSWER_CONTROL = "local-BM25-extractive-control-v6"
 
 
 def tokens(text):
@@ -167,6 +167,17 @@ def supporting_span(chunk, anchor, wanted, *, table=False):
     if not nonempty or chunk.citation.source.modality not in {Modality.PDF, Modality.TEXT, Modality.CODE}:
         return anchor
     ranked = []
+    if chunk.citation.source.modality is Modality.TEXT:
+        # Match common inflected forms against the actual words in the text.
+        stems = set()
+        for word in wanted:
+            for suffix in ("ing", "ed"):
+                if word.endswith(suffix) and len(word) >= len(suffix) + 4:
+                    stem = word[:-len(suffix)]
+                    stems.add(stem)
+                    if stem[-1] == stem[-2]:
+                        stems.add(stem[:-1])
+        wanted = wanted | stems
     for pos, (index, line) in enumerate(nonempty):
         nearby = nonempty[pos:pos + 3]
         for end, tail in nearby:
@@ -187,6 +198,18 @@ def supporting_span(chunk, anchor, wanted, *, table=False):
             ranked.append(((body, table and table_row and detail, detail, len(overlap),
                             contains_anchor, -len(quote)), quote))
     return max(ranked, default=((), anchor))[1]
+
+
+def audio_continues(seed, candidate):
+    """Match a short transcription split without joining distinct utterances."""
+    first, second = seed.citation, candidate.citation
+    return (first.source.modality is Modality.AUDIO and second.source == first.source
+            and candidate.ordinal == seed.ordinal + 1
+            and second.start_ms >= first.start_ms and second.end_ms > first.end_ms
+            and abs(second.start_ms - first.end_ms) <= 250
+            and not seed.text.rstrip().endswith((".", "!", "?"))
+            and bool(re.match(r"[a-z]", candidate.text.lstrip()))
+            and len(candidate.text) <= 500)
 
 
 def local_answer(documents, scope, question):
@@ -252,15 +275,18 @@ def local_answer(documents, scope, question):
     related = []
     for seed in top:
         cite = seed.citation
-        if cite.path is None and (row_pattern is None or cite.page is None):
+        if (cite.path is None and (row_pattern is None or cite.page is None)
+                and cite.source.modality is not Modality.AUDIO):
             continue
         for candidate, _ in documents:
             other = candidate.citation
-            if other.source != cite.source or candidate in top or candidate in related:
+            if (other.source != cite.source or not scope.permits(candidate)
+                    or candidate in top or candidate in related):
                 continue
             if ((row_pattern and cite.page is not None and other.page == cite.page and row_pattern.search(candidate.text))
                     or (cite.path and cite.path == other.path and other.line_end < cite.line_start
-                        and cite.line_start - other.line_end <= 8)):
+                        and cite.line_start - other.line_end <= 8)
+                    or audio_continues(seed, candidate)):
                 related.append(candidate)
                 if len(related) == 8:
                     break
@@ -321,11 +347,14 @@ def local_answer(documents, scope, question):
             selected = [first]
             second_question = re.search(r"\band\s+(?:what|which|who|where|when|why|how)\b(.+)", question, re.I)
             if second_question and "documented" not in wanted:
+                first_terms = tokens(question[:second_question.start()]).keys()
                 second_terms = tokens(second_question[1]).keys()
-                extra = next((row for row in quotes if row[4].citation.source != first[4].citation.source
-                              and len(row[5] & second_terms) >= 2), None)
-                if extra is not None:
-                    selected.append(extra)
+                primary = next((row for row in quotes if len(row[5] & first_terms) >= 2), None)
+                if primary is not None:
+                    extra = next((row for row in quotes if row[4].citation.source != primary[4].citation.source
+                                  and len(row[5] & second_terms) >= 2), None)
+                    if extra is not None:
+                        selected = [primary, extra]
             if metric_table is not None and metric_table.key in submitted:
                 selected = [(0, 0, 0, "", metric_table, set())]
             records = []
@@ -347,6 +376,9 @@ def local_answer(documents, scope, question):
                             break
                 records.append({"quote": quote, "evidence_id": chunk.key})
                 cite = chunk.citation
+                continuation = next((peer for peer in picked if audio_continues(chunk, peer)), None)
+                if continuation is not None and quote == chunk.text.strip():
+                    records.append({"quote": continuation.text.strip(), "evidence_id": continuation.key})
                 if cite.source.modality is Modality.CODE and re.search(r"(?m)^\s+return\s", quote):
                     names = set(re.findall(r"\b[A-Z][A-Z_0-9]+\b", quote))
                     for nearby in picked:

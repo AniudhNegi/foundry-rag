@@ -108,6 +108,20 @@ answer still has that audio gap despite citing both sources. These results
 describe the local extractive control. Formal adjudication and hosted model
 validation remain open.
 
+Version 6 completes the split spoken name and the mixed-source answer. It
+selects the next short transcription span only for the same authorized
+source version and adjacent audio interval, and cites each quote at its own
+timestamp. Multi-source selection checks each question clause separately.
+Three fingerprints changed from version 5, including two with changed quotes.
+
+The new diagnostic review found 19 of 23 answers passed all four dimensions.
+Groundedness was 23 of 23, relevance 21 of 23, correctness 20 of 23 and
+completeness 19 of 23. Four remaining answers omit a PDF value or distinction,
+a relationship endpoint, or a text submission destination. Citation coverage
+remains 23 of 23 for the current scope and 24 of 26 for the historical suite.
+All three abstentions passed, both required sources were cited in the
+mixed-source case, and the rubric recorded zero access blockers.
+
 The hosted prompt asks for all required evidence and abstention on partial
 support. After the model responds, the API rechecks authorization for every
 submitted chunk, including context the model did not cite. Version 3 changes

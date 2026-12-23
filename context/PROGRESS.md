@@ -1,5 +1,12 @@
 # Progress and release checklist
 
+**T36 final local completeness pass.** Version 6 restores the full spoken
+name and completes the mixed-source answer. The Codex review found 19 of 23
+answers passed all four dimensions. Citation coverage remains 23 of 23 in
+scope, with three abstentions and zero access blockers. All 517 local tests
+passed. Four answers remain incomplete. Formal adjudication and hosted
+validation remain pending. See [T36 evaluation](T36_ANSWER_EVALUATION.md).
+
 **T36 local completeness follow-up.** Version 5 retains 23 of 23 citation
 sets, three abstentions and zero access blockers in the five-modality scope.
 The fingerprint-bound Codex review found 17 of 23 answers met all four

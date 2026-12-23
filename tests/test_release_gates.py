@@ -12,6 +12,32 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class ReleaseGatesTests(TestCase):
+    def test_audio_continuation_keeps_each_quote_and_its_authorized_interval(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from t34_local_eval import local_answer, tokens
+        active = SourceVersion("tenant", "audio", "new", "read", Modality.AUDIO, SourceState.ACTIVE)
+        stale = SourceVersion("tenant", "audio", "old", "read", Modality.AUDIO, SourceState.ACTIVE)
+        pdf = SourceVersion("tenant", "guide", "new", "read", Modality.PDF, SourceState.ACTIVE)
+
+        def phrase(source, ordinal, start, end, words):
+            return Chunk(Citation(source, start_ms=start, end_ms=end), ordinal, words, "speech", "fixture")
+
+        first = phrase(active, 0, 0, 1000, "The spoken warm-up is called morning")
+        next_phrase = phrase(active, 1, 999, 1500, "mist.")
+        unrelated = phrase(active, 2, 1500, 2200, "Start stretching.")
+        wrong_version = phrase(stale, 1, 1000, 1500, "thunder.")
+        written = Chunk(Citation(pdf, page=1), 0, "The workbook score is 7.", "pdf", "fixture")
+        rows = (wrong_version, first, next_phrase, unrelated, written)
+        docs = tuple((chunk, tokens(chunk.text)) for chunk in rows)
+        outcome, reply = local_answer(docs, Scope("tenant", (active, pdf)),
+                                      "What is the workbook score, and what is the spoken warm-up called?")
+        self.assertEqual({claim.evidence_id for claim in reply.claims},
+                         {first.key, next_phrase.key, written.key})
+        self.assertEqual(next(claim.citation for claim in reply.claims if claim.quote == "mist."),
+                         next_phrase.citation)
+        self.assertNotIn(wrong_version, outcome.retrieved)
+        self.assertNotIn(unrelated, outcome.cited)
+
     def test_local_table_row_and_code_dependency_keep_exact_authorized_citations(self):
         with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
             from t34_local_eval import local_answer, tokens
