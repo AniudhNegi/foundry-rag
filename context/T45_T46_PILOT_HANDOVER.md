@@ -2,6 +2,12 @@
 
 **Offline plan.** The production approver must fill every required field and approve the exact manifest, expected spend, duration and rollback target after T44 evidence review and prior staging teardown. The staging allowance applies only to staging.
 
+The current scope is PDF, text, image, audio and GitHub code. Verify video
+rejection on the intended production upload route and omit Video Indexer from
+the pilot inventory. The compute, Search and messaging production parameter
+samples compile offline. Integrated what-if and live pilot evidence remain
+required.
+
 ## Pilot approval record
 
 | Field | Proposed boundary and required value |
