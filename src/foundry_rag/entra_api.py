@@ -145,14 +145,20 @@ def _citation_location(citation):
     return {"locator": locator, "version": citation.source.version}
 
 
-def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None, trace_receipts=False):
+def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None, trace_receipts=False, combined_version_authorize=None):
     """Serve status, answers and previews through one tenant-bound API.
 
     The host supplies fresh source and version entitlements. open_catalog
     resolves a trusted binding for (tenant, collection, source); it must
     return None for unregistered bindings and must not accept client URLs.
     can_read(principal, collection, source_version) checks the published ACL.
+    By default source entitlement and version access are independent checks.
+    A host adapter that itself performs BOTH fresh authoritative checks in
+    one operation may supply combined_version_authorize; never cache either.
+    This is a trusted composition choice, not a client request parameter.
     """
+    if combined_version_authorize is not None and not callable(combined_version_authorize):
+        raise ValueError("combined version authorizer must be callable")
     status_route = status_app(tokens, allowed=allowed, load=load_status)
 
     def app(environ, start_response):
@@ -180,9 +186,12 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
             return allowed(principal, collection, source) is True
 
         def read_version(version):
-            return ((not media or version.modality is Modality.AUDIO)
-                    and version.tenant_id == principal.tenant_id and version.source_id == source
-                    and entitled() and can_read(principal, collection, version) is True)
+            if ((media and version.modality is not Modality.AUDIO)
+                    or version.tenant_id != principal.tenant_id or version.source_id != source):
+                return False
+            if combined_version_authorize is not None:
+                return combined_version_authorize(principal, collection, version) is True
+            return entitled() and can_read(principal, collection, version) is True
 
         try:
             if not entitled():

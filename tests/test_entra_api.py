@@ -277,7 +277,7 @@ class EntraApiTests(TestCase):
             self.assertEqual(self.post_question(token, body)[0], "400 Bad Request")
         self.assertFalse(self.opened)
 
-    def cosmos_routes(self):
+    def cosmos_routes(self, reranker=None):
         self.document_routes()
         grant = digest("reader", self.tenant, "manuals", self.owner)
         source = digest("source", self.tenant, "guide")
@@ -298,6 +298,7 @@ class EntraApiTests(TestCase):
             },
         }
         self.cosmos_reads = []
+        self.cosmos_records = records
 
         def request(method, url, headers, data):
             key, = json.loads(headers["x-ms-documentdb-partitionkey"])
@@ -320,7 +321,7 @@ class EntraApiTests(TestCase):
               patch.object(protected_api, "AzureBlob", return_value=self.blob),
               patch.object(protected_api, "CosmosSourceAccess", partial(CosmosSourceAccess, request=request)),
               patch.object(protected_api, "container_apps_token_provider", return_value=lambda: "fixture")):
-            self.app = protected_api.from_settings(settings)
+            self.app = protected_api.from_settings(settings, reranker=reranker)
         jwks = patch.object(jwt.PyJWKClient, "get_signing_key_from_jwt",
                             return_value=SimpleNamespace(key=self.key.public_key()))
         jwks.start()
@@ -349,6 +350,92 @@ class EntraApiTests(TestCase):
 
         self.blob.read = revoke_while_reading
         self.assertEqual(self.request(token, PATH_INFO=path), ("404 Not Found", {"error": "source_not_found"}))
+
+    def test_host_combines_fresh_version_authorization_without_caching(self):
+        actual_document_app = protected_api.document_app
+        def baseline(*args, **kwargs):
+            kwargs["combined_version_authorize"] = None
+            return actual_document_app(*args, **kwargs)
+        with patch.object(protected_api, "document_app", side_effect=baseline):
+            self.cosmos_routes()
+        expected = self.post_question(self.token())
+        baseline_reads = list(self.cosmos_reads)
+        self.assertEqual(expected[0], "200 OK")
+        self.assertTrue(expected[1]["claims"])
+
+        grant, _ = self.cosmos_routes()
+        self.assertEqual(self.post_question(self.token()), expected)
+        reduced_reads = list(self.cosmos_reads)
+        self.assertEqual(reduced_reads.count("publication"), baseline_reads.count("publication"))
+        self.assertLess(reduced_reads.count("sources"), baseline_reads.count("sources"))
+        # The reduction must be ONLY duplicate grant/binding reads, not
+        # skipping publication snapshots or all current authorization reads.
+        self.assertGreater(reduced_reads.count("sources"), 2)
+
+        original = self.models.choose_quotes
+        def revoke_during_generation(**kwargs):
+            answer = original(**kwargs)
+            grant["policies"].clear()
+            return answer
+        self.models.choose_quotes = revoke_during_generation
+        self.assertEqual(self.post_question(self.token()), ("404 Not Found", {"error": "source_not_found"}))
+        self.assertEqual(self.request(self.token(), PATH_INFO=expected[1]["claims"][0]["citation_url"])[0],
+                         "404 Not Found")
+
+    def test_combined_authorizer_keeps_all_rerank_scope_rechecks(self):
+        ranker = Reranker(RerankConfig("synthetic-v1"), lambda pairs, **_: [1.0] * len(pairs),
+                          lambda *_: None)
+        actual_document_app = protected_api.document_app
+        def baseline(*args, **kwargs):
+            kwargs["combined_version_authorize"] = None
+            return actual_document_app(*args, **kwargs)
+        with patch.object(protected_api, "document_app", side_effect=baseline):
+            self.cosmos_routes(reranker=ranker)
+        expected = self.post_question(self.token())
+        baseline = list(self.cosmos_reads)
+        grant, _ = self.cosmos_routes(reranker=ranker)
+        self.assertEqual(self.post_question(self.token()), expected)
+        reduced = list(self.cosmos_reads)
+        self.assertTrue(expected[1]["claims"])
+        self.assertEqual(reduced.count("publication"), baseline.count("publication"))
+        self.assertLess(reduced.count("sources"), baseline.count("sources"))
+
+        def revoke_during_scoring(pairs, **_):
+            grant["policies"].clear()
+            return [1.0] * len(pairs)
+        ranker = Reranker(RerankConfig("synthetic-v1"), revoke_during_scoring, lambda *_: None)
+        grant, _ = self.cosmos_routes(reranker=ranker)
+        self.assertEqual(self.post_question(self.token()), ("404 Not Found", {"error": "source_not_found"}))
+        self.assertNotIn("X-Foundry-Query-Trace", self.headers)
+        self.assertEqual(self.calls, ["search"])
+
+    def test_combined_authorizer_drops_binding_and_active_version_changes(self):
+        def change_policy_during_scoring(pairs, **_):
+            binding["policy"] = "new-policy"
+            grant["policies"] = ["new-policy"]
+            return [1.0] * len(pairs)
+        ranker = Reranker(RerankConfig("synthetic-v1"), change_policy_during_scoring, lambda *_: None)
+        grant, binding = self.cosmos_routes(reranker=ranker)
+        self.assertEqual(self.post_question(self.token()), ("200 OK", {"abstained": True, "claims": []}))
+        self.assertEqual(self.calls, ["search"])
+        self.assertEqual(self.request(self.token(), PATH_INFO=self.base+"/citations/"+self.chunk.key)[0],
+                         "404 Not Found")
+
+        self.cosmos_routes()
+        original = self.models.choose_quotes
+        def replace_active_version_during_generation(**kwargs):
+            old_result = original(**kwargs)
+            publication = self.cosmos_records[("publication", digest(self.tenant, "guide"))]
+            changed = SourceVersion(self.tenant, "guide", "v2", "reader", Modality.PDF)
+            new_chunk = Chunk(Citation(changed, page=63), 0, "new document", "fixture", "v1")
+            publication["active"]["source"]["version"] = "v2"
+            publication["active"]["manifestIds"] = [new_chunk.key]
+            publication["active"]["previews"] = {}
+            return old_result
+        self.models.choose_quotes = replace_active_version_during_generation
+        self.assertEqual(self.post_question(self.token()), ("200 OK", {"abstained": True, "claims": []}))
+        self.assertEqual(self.request(self.token(), PATH_INFO=self.base+"/citations/"+self.chunk.key)[0],
+                         "404 Not Found")
 
     def test_queued_source_becomes_ready_only_from_authoritative_publication(self):
         _, binding = self.cosmos_routes()

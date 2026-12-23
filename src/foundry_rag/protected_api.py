@@ -38,7 +38,11 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
     reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,
                         search=search, blob=blob, models=models, reranker=reranker,
-                          trace_receipts=trace_receipts_enabled(settings, settings.get("FOUNDRY_API_LISTEN", "127.0.0.1")))
+                        # The primary Cosmos adapter's can_read re-reads both
+                        # current source grant and binding before policy checks.
+                        # Keep the separately proven recovery route unchanged.
+                        combined_version_authorize=access.can_read if not recovery else None,
+                        trace_receipts=trace_receipts_enabled(settings, settings.get("FOUNDRY_API_LISTEN", "127.0.0.1")))
 
     private_formats = admitted(settings)
     if private_formats != frozenset({"pdf"}) and "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
