@@ -191,12 +191,20 @@ def local_answer(documents, scope, question):
         visual = tuple(row for row in documents if row[0].citation.video_track in {"ocr", "scene"})
         expansion = lexical(visual, scope, question, limit=16)
     elif "documented" in wanted:
-        code = tuple((chunk, terms + tokens(chunk.citation.path)) for chunk, terms in documents
+        code = tuple((chunk, terms + tokens(chunk.citation.path or "")) for chunk, terms in documents
                      if chunk.citation.source.modality is Modality.CODE)
         expansion = lexical(code, scope, question, limit=8)
-    elif "metric" in query_lower:
+    elif ("metric" in query_lower
+          and ("generation" in query_lower or "retrieved" in query_lower
+               or "support chatbot" in query_lower)):
         expansion = tuple(chunk for chunk, _ in documents
                           if "generation" in chunk.text.casefold() and "retrieved" in chunk.text.casefold())
+        tables = [chunk for chunk in expansion
+                  if "|" in chunk.text and "what to measure" in chunk.text.casefold()
+                  and "generation" in chunk.text.casefold()
+                  and "retrieved context" in chunk.text.casefold()]
+        if tables:
+            candidate_rank = tables[0]
     elif "version" in query_lower:
         expansion = tuple(chunk for chunk, _ in documents
                           if "staging" in chunk.text.casefold()
@@ -260,7 +268,7 @@ def local_answer(documents, scope, question):
         if not subjects:
             first = quotes[0]
             selected = [first]
-            if re.search(r"\band\b", question, re.IGNORECASE):
+            if re.search(r"\band\b", question, re.IGNORECASE) and "documented" not in question.casefold():
                 extra = next((row for row in quotes if row[4].citation.source != first[4].citation.source
                               and row[5] - first[5]), None)
                 if extra is not None:

@@ -38,6 +38,13 @@ def tar(entries, *, root='fixture-repository'):
 
 
 class CodeSnapshotTests(TestCase):
+    def test_plain_text_repository_file_is_indexed_with_exact_line_citation(self):
+        parsed = parse_snapshot(PIN, tar([('tie-break.txt', b'Equal scores use passage ID order.\n')]))
+        self.assertEqual(len(parsed.chunks), 1)
+        cite = parsed.chunks[0].citation
+        self.assertEqual((cite.path, cite.commit, cite.line_start, cite.line_end),
+                         ('tie-break.txt', SHA, 1, 1))
+
     def test_end_to_end_evidence_has_exact_commit_path_and_lines(self):
         data = tar([
             ('retrieval.py', b'# module\r\n\r\ndef rrf_limit():\r\n    return 12\r\n\r\nRANKS = 4\r\n'),

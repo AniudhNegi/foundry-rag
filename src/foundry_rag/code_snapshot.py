@@ -23,6 +23,7 @@ _LANG = {
     '.c': 'c', '.h': 'c', '.cpp': 'cpp', '.sql': 'sql', '.sh': 'shell',
     '.rb': 'ruby', '.php': 'php', '.kt': 'kotlin', '.swift': 'swift', '.scala': 'scala',
     '.yaml': 'yaml', '.yml': 'yaml', '.toml': 'toml', '.json': 'json', '.md': 'markdown',
+    '.txt': 'text',
 }
 _DROP = frozenset({'.git', 'node_modules', 'vendor', '.venv', 'venv', 'dist', 'build', '.next',
                    '__pycache__', 'secrets', '.ssh', '.aws', '.azure'})
