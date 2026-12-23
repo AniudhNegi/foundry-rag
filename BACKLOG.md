@@ -32,3 +32,16 @@
 - **Status:** Backlog; schedule after current-release acceptance.
 - **Goal:** Make the user-facing experience polished, responsive and intuitive for source upload, ingestion progress, queries, citations/previews, authorization feedback and errors.
 - **Acceptance:** Review existing UI work (including preserved local design edits) and define user flows; support only enabled input types, provide accessible keyboard/navigation and loading/error states, and verify end-to-end flows on desktop and mobile. Preserve security controls and source-version citations.
+
+## Planning estimates (2026-12-23)
+
+These are approximate engineering effort ranges for future work after the current release, including implementation, review and local regression testing. They are not scheduled commitments. Azure provisioning, approval delays, provider-side waits and hosted acceptance are separate and require fresh scope/cost approval.
+
+| Backlog item | Local engineering estimate | Additional validation / dependency |
+| --- | ---: | --- |
+| BL-001 — Video input | 6–10 hours | One separately approved 4–6-hour hosted video/fault/cleanup window, if prerequisites pass; provider availability may extend this. |
+| BL-002 — Repository/code structure | 8–12 hours | Agree folder structure first; validate import paths, docs links, build and CI. |
+| BL-003 — Semantic caching | 12–18 hours | Measure hit rate, quality, latency and cost; hosted validation only after approval. Tenant and ACL isolation are mandatory. |
+| BL-004 — CD via private ACR | 8–12 hours | Approve exact deployment environments, credentials and budget. Allow a separately approved rollout/rollback rehearsal. |
+| BL-005 — UI improvements | 8–16 hours | Define screens and review existing local design changes; validate desktop/mobile and accessibility. Larger redesign would require re-estimation. |
+| **Total local engineering effort** | **42–68 hours** | Excludes approval, hosted tests and production rollout. Independent tracks may overlap in calendar time. |
