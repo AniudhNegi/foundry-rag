@@ -27,7 +27,7 @@ class QuietHandler(WSGIRequestHandler):
 
 class GitHubRuntimeTests(TestCase):
     def test_default_off_candidate_and_actual_sdk_binding_contract(self):
-        path = Path(__file__).resolve().parents[1] / 'infra/t26-github/function_app.py'
+        path = Path(__file__).resolve().parents[2] / 'infra/t26-github/function_app.py'
         for enabled in (False, True):
             spec = importlib.util.spec_from_file_location('t26_candidate', path)
             module = importlib.util.module_from_spec(spec)

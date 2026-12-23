@@ -14,16 +14,16 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from foundry_rag.answering import answer
-from foundry_rag.chunking import text_chunks
-from foundry_rag.code_snapshot import parse_snapshot
+from foundry_rag.query.answering import answer
+from foundry_rag.extractors.chunking import text_chunks
+from foundry_rag.extractors.code_snapshot import parse_snapshot
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState
-from foundry_rag.github_snapshot import SnapshotPin
-from foundry_rag.image_ingestion import ImageRegions, from_vision, image_chunks
+from foundry_rag.github.github_snapshot import SnapshotPin
+from foundry_rag.extractors.image_ingestion import ImageRegions, from_vision, image_chunks
 from foundry_rag.pdf_ingestion import extract_pdf
-from foundry_rag.state_eval import Outcome, evaluate, load_benchmark
-from foundry_rag.video_ingestion import video_chunks
-from foundry_rag.video_macos import MacVideoOCR
+from foundry_rag.evaluation.state_eval import Outcome, evaluate, load_benchmark
+from foundry_rag.extractors.video_ingestion import video_chunks
+from foundry_rag.extractors.video_macos import MacVideoOCR
 
 
 class MemoryCheckpoints:

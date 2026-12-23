@@ -5,7 +5,7 @@ import os
 import azure.durable_functions as df
 from pypdf.errors import PdfReadError
 
-from foundry_rag.pdf_checkpoints import LocalArtifacts, orchestrate
+from foundry_rag.extractors.pdf_checkpoints import LocalArtifacts, orchestrate
 
 app = df.DFApp()
 

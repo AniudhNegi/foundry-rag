@@ -5,7 +5,7 @@ Priority order: P0 repository structure/cleanup; P1 semantic cache and LLM-as-ju
 ## BL-002 — Improve repository and code structure
 
 - **Priority:** P0.
-- **Status:** Backlog; schedule after current-release acceptance.
+- **Status:** Isolated restructuring branch in progress; no merge into current release.
 - **Goal:** Simplify module/package boundaries, reduce duplicate code and excessive Markdown files, and make source, infrastructure, tests, and documentation easier to navigate.
 - **Acceptance:** Agree on a proposed folder structure; migrate incrementally without changing application behavior or losing historical evidence. Update imports, links, build paths and tests; verify regressions and CI before merging.
 

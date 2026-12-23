@@ -8,7 +8,7 @@ from foundry_rag.contracts import Citation, Chunk, Modality, SourceState, Source
 from foundry_rag.release_gates import PROPOSAL, VERSION, Sample, assess
 from foundry_rag.retrieval import Scope
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 class ReleaseGatesTests(TestCase):

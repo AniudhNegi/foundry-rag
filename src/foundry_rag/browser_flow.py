@@ -1,7 +1,7 @@
 """Opt-in, loopback developer UI for the protected document routes."""
 
 from importlib.resources import files
-from .private_formats import DEFAULT, check_formats
+from .extractors.private_formats import DEFAULT, check_formats
 
 _HTML = b"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">

@@ -2,11 +2,11 @@
 
 from dataclasses import dataclass
 
-from .answering import Answer, answer, preview
-from .azure_blob import MAX_AUDIO_PREVIEW_BYTES, MAX_PREVIEW_BYTES
+from .query.answering import Answer, answer, preview
+from .providers.azure_blob import MAX_AUDIO_PREVIEW_BYTES, MAX_PREVIEW_BYTES
 from .contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest
 from .publication import PublicationError
-from .retrieval import Scope
+from .query.retrieval import Scope
 from .operations import operation
 
 

@@ -7,10 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from t34_local_eval import ANSWER_CONTROL, LocalIndex, ROOT, local_answer
-from foundry_rag.answer_quality import Gold, RUBRIC, score_answer
-from foundry_rag.ranking_metrics import Target
+from foundry_rag.evaluation.answer_quality import Gold, RUBRIC, score_answer
+from foundry_rag.evaluation.ranking_metrics import Target
 from foundry_rag.operations import metric, operation
-from foundry_rag.state_eval import evaluate, load_benchmark
+from foundry_rag.evaluation.state_eval import evaluate, load_benchmark
 
 
 def labels(directory, rows):

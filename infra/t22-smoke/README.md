@@ -2,7 +2,7 @@
 
 **Latest evidence (2026-12-18):** the bounded synthetic Azure browser flow passed
 upload, Ready, cited answer, page-63 preview, reader revocation and abstention.
-See [the live acceptance record](../../context/T22_LIVE_ACCEPTANCE.md). Early teardown
+See [the live acceptance record](../../context/evidence/T22_LIVE_ACCEPTANCE.md). Early teardown
 has been requested; absence verification is pending. The sections below describe
 the implementation and its earlier readiness checkpoints. They are not production
 deployment approval or private workbook sign-off.

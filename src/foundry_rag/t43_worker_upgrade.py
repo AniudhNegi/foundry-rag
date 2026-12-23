@@ -12,7 +12,7 @@ import re
 from time import monotonic
 from zipfile import ZipFile
 
-from .staging_recovery import RecoveryError, Scope
+from .recovery.staging_recovery import RecoveryError, Scope
 
 SHA = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")

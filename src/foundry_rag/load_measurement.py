@@ -3,7 +3,7 @@ from collections import Counter
 from math import ceil
 import re
 
-from .release_gates import Sample, assess
+from .evaluation.release_gates import Sample, assess
 
 TRACE = re.compile(r"[a-f0-9]{32}")
 SHA = re.compile(r"[a-f0-9]{40}")

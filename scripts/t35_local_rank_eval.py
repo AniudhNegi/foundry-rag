@@ -7,10 +7,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from t34_local_eval import LocalIndex, ROOT, lexical
-from foundry_rag.ranking_metrics import Target, aggregate
-from foundry_rag.rerank import RerankConfig, rerank
-from foundry_rag.retrieval import hybrid_retrieve
-from foundry_rag.state_eval import Outcome, evaluate, load_benchmark
+from foundry_rag.evaluation.ranking_metrics import Target, aggregate
+from foundry_rag.query.rerank import RerankConfig, rerank
+from foundry_rag.query.retrieval import hybrid_retrieve
+from foundry_rag.evaluation.state_eval import Outcome, evaluate, load_benchmark
 
 _VARIANTS = ("bm25", "dense", "fused", "reranked")
 

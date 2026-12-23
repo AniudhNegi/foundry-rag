@@ -136,7 +136,7 @@ class LocalGitIndex(TestCase):
         import subprocess
         from foundry_rag.contracts import SourceVersion
 
-        script = Path(__file__).resolve().parents[1] / "scripts/t34_local_eval.py"
+        script = Path(__file__).resolve().parents[2] / "scripts/t34_local_eval.py"
         spec = spec_from_file_location("t34_probe", script)
         probe = module_from_spec(spec)
         spec.loader.exec_module(probe)

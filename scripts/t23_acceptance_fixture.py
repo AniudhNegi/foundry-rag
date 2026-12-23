@@ -15,10 +15,10 @@ from unittest.mock import patch
 from azure.core.exceptions import ResourceExistsError, ResourceNotFoundError
 
 from foundry_rag.azure_models import _post_json
-from foundry_rag.azure_pdf_checkpoints import AzurePdfCheckpointStore, job_scope
+from foundry_rag.providers.azure_pdf_checkpoints import AzurePdfCheckpointStore, job_scope
 from foundry_rag.blob_ingress import CosmosIngressStore, Enrollment
 from foundry_rag.pdf_ingestion import publish_uploaded_pdf
-from foundry_rag.source_access import CosmosSourceAccess
+from foundry_rag.catalog.source_access import CosmosSourceAccess
 from test_blob_ingress import LocalCosmos
 from test_pdf_checkpoints import fixture
 

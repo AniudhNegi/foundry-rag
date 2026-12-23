@@ -64,7 +64,7 @@ class PdfIngestionTests(TestCase):
 
     def test_retries_publication_using_previously_verified_pages(self):
         from foundry_rag.azure_pdf_checkpoints import AzurePdfCheckpointStore, job_scope
-        from test_azure_pdf_checkpoints import MemoryBlobService
+        from unit_providers.test_azure_pdf_checkpoints import MemoryBlobService
 
         derived = MemoryBlobService()
 

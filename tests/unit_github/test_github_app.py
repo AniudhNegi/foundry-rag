@@ -20,7 +20,7 @@ from foundry_rag.github_app import (
 
 class GitHubTransportTests(TestCase):
     def test_pinned_bundle_loads_even_without_usable_os_trust(self):
-        root = Path(__file__).resolve().parents[1]
+        root = Path(__file__).resolve().parents[2]
         pin = f'certifi=={version("certifi")}'
         self.assertIn(pin, (root / 'requirements-entra.txt').read_text().splitlines())
         self.assertTrue(any(line.startswith(pin + ' --hash=sha256:') for line in

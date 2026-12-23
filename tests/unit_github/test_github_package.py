@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from zipfile import ZipFile
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts'))
 packager = importlib.import_module('package_github')
 sys.path.pop(0)
 
@@ -23,5 +23,8 @@ class GitHubPackageTests(TestCase):
                 self.assertIn('function_app.py', names)
                 self.assertIn('host.json', names)
                 self.assertIn('foundry_rag/github_runtime.py', names)
+                self.assertIn('foundry_rag/github/github_runtime.py', names)
+                self.assertIn('foundry_rag/github/__init__.py', names)
+                self.assertIn('foundry_rag/t22_signin.js', names)
                 self.assertFalse(any(n.startswith(('datasets/', '.git/', 'context/', 'tests/')) for n in names))
                 self.assertFalse(any(n.endswith(('.pem', '.pfx', '.env', '.mp4', '.pdf')) for n in names))

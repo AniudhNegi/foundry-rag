@@ -9,7 +9,7 @@ credential values are returned as evidence.
 from datetime import datetime, timezone
 import re
 
-from foundry_rag.staging_recovery import RecoveryError, QueueState
+from foundry_rag.recovery.staging_recovery import RecoveryError, QueueState
 from t22_deadline import utc
 from t40_teardown import same_expiration
 from t41_inventory import reviewed
@@ -169,7 +169,7 @@ class RevisionStage:
                         FOUNDRY_T43_RECOVERY_RUN=self.run.run_id,
                         FOUNDRY_SEARCH_INDEX="synthetic-t43-" + self.run.run_id,
                         FOUNDRY_T41_PRIVATE_BLOB_FORMATS="pdf")
-        from foundry_rag.cosmos_scope import database_from_settings
+        from foundry_rag.catalog.cosmos_scope import database_from_settings
         database_from_settings(selected)
         return [f"{key}={value}" for key, value in sorted(selected.items())]
 
@@ -224,7 +224,7 @@ class RevisionStage:
         candidate_props = self._revision(self.candidate, candidate_digest, recovery_index)
         if env_args:
             cfg = {e["name"]:e.get("value") for e in candidate_props["template"]["containers"][0]["env"]}
-            from foundry_rag.cosmos_scope import database_from_settings
+            from foundry_rag.catalog.cosmos_scope import database_from_settings
             if database_from_settings(cfg) != "foundry-recovery-" + self.run.run_id:
                 raise RecoveryError("candidate recovery database readback differs")
         self._set_traffic(self.candidate)

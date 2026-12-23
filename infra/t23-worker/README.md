@@ -39,11 +39,11 @@ This does not validate the cloud identity, network or multi-host topology.
 
 The default-off T24 flag adds persisted terminal outcomes, failed Event Grid
 delivery consumption and an operator replay outbox. See
-[T24 configuration, acceptance evidence and release gates](../../context/T24_FAILURE_REPLAY.md).
+[T24 configuration, acceptance evidence and release gates](../../context/evidence/T24_FAILURE_REPLAY.md).
 
 ## Optional reconciliation
 
 T25 adds a default-off five-minute inventory timer and current-Blob handling for
 created/deleted queue events. It requires T24 and serialized controllers/starters.
-See [T25 behavior, acceptance and deployment gates](../../context/T25_RECONCILIATION.md)
+See [T25 behavior, acceptance and deployment gates](../../context/evidence/T25_RECONCILIATION.md)
 before enabling. No deployment or identity grants are included.

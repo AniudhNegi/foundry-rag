@@ -14,11 +14,11 @@ from uuid import uuid4
 from t34_local_eval import ANSWER_CONTROL, ROOT, lexical, local_answer, tokens
 from t35_local_rank_eval import LocalONNX, RankingProbe
 from t37_local_probe import probe
-from foundry_rag.answer_quality import Gold, RUBRIC, score_answer
+from foundry_rag.evaluation.answer_quality import Gold, RUBRIC, score_answer
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest
-from foundry_rag.ranking_metrics import Target, aggregate
-from foundry_rag.release_gates import Sample, VERSION, assess
-from foundry_rag.retrieval import Scope
+from foundry_rag.evaluation.ranking_metrics import Target, aggregate
+from foundry_rag.evaluation.release_gates import Sample, VERSION, assess
+from foundry_rag.query.retrieval import Scope
 
 _VARIANTS = ("bm25", "dense", "fused", "reranked")
 

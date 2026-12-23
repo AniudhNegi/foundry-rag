@@ -5,12 +5,12 @@ import json
 import math
 from dataclasses import replace
 
-from .answering import answer, preview
-from .chunking import PdfBlock, pdf_chunks
+from .query.answering import answer, preview
+from .extractors.chunking import PdfBlock, pdf_chunks
 from .contracts import Modality, SourceState, SourceVersion
 from .publication import publish
-from .rerank import RerankConfig, rerank
-from .retrieval import Scope, hybrid_retrieve
+from .query.rerank import RerankConfig, rerank
+from .query.retrieval import Scope, hybrid_retrieve
 
 QUESTION = "What is the BM25 score for document D?"
 

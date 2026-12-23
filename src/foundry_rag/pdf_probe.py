@@ -6,10 +6,10 @@ import json
 import re
 from pathlib import Path
 
-from .answering import answer, preview
-from .chunking import PdfBlock, pdf_chunks
+from .query.answering import answer, preview
+from .extractors.chunking import PdfBlock, pdf_chunks
 from .contracts import Modality, SourceState, SourceVersion, require_text
-from .retrieval import Scope
+from .query.retrieval import Scope
 
 
 def layout_pages(reader, batch_size):

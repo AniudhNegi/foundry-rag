@@ -9,7 +9,7 @@ from wsgiref.simple_server import make_server
 sys.path.insert(0, "/app/foundry-t22.pyz")
 from foundry_rag.contracts import digest
 from foundry_rag.protected_api import from_settings
-from foundry_rag.telemetry import start
+from foundry_rag.observability.telemetry import start
 
 
 def traced(api, report):

@@ -18,7 +18,7 @@ from urllib.parse import parse_qs, urlsplit
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey
 
-from .github_app import app_manifest, positive_id, secret_reference, transport
+from .github.github_app import app_manifest, positive_id, secret_reference, transport
 
 
 class Registration:

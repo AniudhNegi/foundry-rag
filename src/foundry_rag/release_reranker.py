@@ -11,7 +11,7 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from .rerank import RerankConfig, Reranker, RerankUnavailable
+from .query.rerank import RerankConfig, Reranker, RerankUnavailable
 
 MODEL = "ms-marco-MiniLM-L6-v2-eeed17e-fp32"
 HASHES = {

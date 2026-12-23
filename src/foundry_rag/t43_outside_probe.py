@@ -10,7 +10,7 @@ import re
 from time import monotonic
 
 from .entra_api import EntraAccessTokens
-from .staging_recovery import RecoveryError, Scope
+from .recovery.staging_recovery import RecoveryError, Scope
 
 
 def run_outside_probe(scope:Scope,*,expected_group,manifest_sha256,source_id,citation_id,

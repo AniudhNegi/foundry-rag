@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 
 from pypdf import PdfReader
-from .private_formats import validate_body
+from .extractors.private_formats import validate_body
 
 
 def lines_for(record, page):

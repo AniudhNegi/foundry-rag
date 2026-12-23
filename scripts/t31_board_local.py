@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 
 from foundry_rag.contracts import Modality, SourceVersion
-from foundry_rag.image_ingestion import ImageRegions, from_vision, image_chunks, png_dimensions
+from foundry_rag.extractors.image_ingestion import ImageRegions, from_vision, image_chunks, png_dimensions
 
 
 def main():

@@ -3,8 +3,8 @@ import json
 import os
 import re
 
-from .github_snapshot import workflow_from_settings
-from .git_incremental_runtime import GitSyncRuntime
+from .github.github_snapshot import workflow_from_settings
+from .github.git_incremental_runtime import GitSyncRuntime
 
 
 def run(settings, workflow, runtime):
@@ -42,7 +42,7 @@ def main():
     settings = os.environ
     if settings.get("FOUNDRY_T41_GIT_JOB") != "1":
         raise ValueError("T41 Git fixture job is disabled")
-    from .github_runtime import worker_identity
+    from .github.github_runtime import worker_identity
     with worker_identity(settings["AZURE_CLIENT_ID"]) as identity:
         workflow = workflow_from_settings(settings, identity)
         runtime = GitSyncRuntime(settings, workflow, identity)

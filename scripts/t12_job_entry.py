@@ -65,18 +65,39 @@ def run_job():
     return 0
 
 
-def package():
-    """Print one bounded entry command from locally reviewed source files, not dataset files."""
-    root = Path(__file__).resolve().parents[1]
-    paths = sorted((root / "src/foundry_rag").glob("*.py"))
+# This historical inline smoke runner has a strict command-size limit. Bundle
+# only the reviewed synthetic smoke dependency closure, not the entire growing
+# application. The zip import is exercised by the offline regression test.
+_SMOKE_SOURCE = (
+    "__init__.py", "answering.py", "azure_demo.py", "azure_models.py",
+    "azure_search.py", "azure_search_publication.py", "azure_smoke.py",
+    "catalog/__init__.py", "catalog/cosmos_publication.py", "catalog/cosmos_scope.py",
+    "contracts.py", "demo.py", "document_flow.py", "extractors/__init__.py",
+    "extractors/audio_ingestion.py", "extractors/chunking.py", "extractors/image_ingestion.py",
+    "image_ingestion.py", "observability/__init__.py", "observability/telemetry.py",
+    "operations.py", "provider_retry.py", "providers/__init__.py", "providers/azure_blob.py",
+    "providers/azure_blob_writer.py", "providers/azure_search.py", "providers/provider_retry.py",
+    "publication.py", "query/__init__.py", "query/answering.py", "query/rerank.py",
+    "query/retrieval.py", "retrieval.py", "search_schema.py", "telemetry.py",
+)
+
+
+def source_archive():
+    root = Path(__file__).resolve().parents[1] / "src/foundry_rag"
     memory = io.BytesIO()
     with zipfile.ZipFile(memory, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in paths:
-            if not path.is_file() or path.is_symlink():
+        for name in sorted(_SMOKE_SOURCE):
+            path = root / name
+            if not path.is_file() or path.is_symlink() or not path.resolve().is_relative_to(root):
                 raise ValueError("unexpected source artifact")
-            archive.write(path, "foundry_rag/" + path.name)
+            archive.write(path, "foundry_rag/" + name)
         archive.write(__file__, "t12_job_entry.py")
-    encoded = base64.b64encode(memory.getvalue()).decode("ascii")
+    return memory.getvalue()
+
+
+def package():
+    """Print one bounded entry command from locally reviewed source files, not dataset files."""
+    encoded = base64.b64encode(source_archive()).decode("ascii")
     if len(encoded) > 96000:
         raise ValueError("smoke runner bundle exceeds command limits")
     print("import base64,sys,tempfile,pathlib\n"

@@ -9,14 +9,14 @@ import azure.functions as func
 from azure.identity import ManagedIdentityCredential
 from azure.storage.blob import BlobServiceClient
 
-from foundry_rag.azure_blob import _ENDPOINT
+from foundry_rag.providers.azure_blob import _ENDPOINT
 from foundry_rag.blob_ingress import CosmosIngressStore, enrollments
 from foundry_rag.durable_pdf_worker import (
     PdfJobRef, dispatch, orchestrate_publication, queue_refs, run_publication,
 )
 from foundry_rag.pdf_ingestion import private_pdf_processor
-from foundry_rag.private_formats import admitted, speech_configuration, image_configuration, video_configuration
-from foundry_rag.source_access import CosmosSourceAccess
+from foundry_rag.extractors.private_formats import admitted, speech_configuration, image_configuration, video_configuration
+from foundry_rag.catalog.source_access import CosmosSourceAccess
 
 if os.environ.get("FOUNDRY_T25_RECONCILE") == "1" and os.environ.get("FOUNDRY_T24_FAILURES") != "1":
     raise ValueError("T25 reconciliation requires T24 failure recovery")
@@ -31,7 +31,7 @@ app = df.DFApp()
 @contextmanager
 def services():
     settings = os.environ
-    from foundry_rag.cosmos_scope import PRIMARY
+    from foundry_rag.catalog.cosmos_scope import PRIMARY
     if settings.get("FOUNDRY_COSMOS_DATABASE", PRIMARY) != PRIMARY or settings.get("FOUNDRY_T43_RECOVERY_RUN"):
         raise ValueError("ordinary Functions consumer must not target recovery database")
     if (settings.get("FOUNDRY_T23_DURABLE_WORKER") != "1"
@@ -52,7 +52,7 @@ def services():
         query = None
         try:
             if settings.get("FOUNDRY_T24_FAILURES") == "1" or settings.get("FOUNDRY_T25_RECONCILE") == "1":
-                from foundry_rag.job_failures import FailureQuery
+                from foundry_rag.recovery.job_failures import FailureQuery
                 query = FailureQuery(access.endpoint, identity, database=access.database)
                 access.failure_query = query
                 access.reconcile_client = query.client
@@ -88,7 +88,7 @@ async def t23_queue(msg: func.ServiceBusMessage, client):
 @app.orchestration_trigger(context_name="context")
 def t23_durable_pdf(context):
     if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
-        from foundry_rag.failure_worker import tracked_orchestration
+        from foundry_rag.recovery.failure_worker import tracked_orchestration
         return (yield from tracked_orchestration(context))
     return (yield from orchestrate_publication(context))
 
@@ -121,10 +121,10 @@ def t23_publish_pdf(reference):
 if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
     import json
     import logging
-    from foundry_rag.failure_worker import (
+    from foundry_rag.recovery.failure_worker import (
         consume_dead_letter, drain_replays, traced_attempt, tracked_orchestration,
     )
-    from foundry_rag.job_failures import eligible, worker_journal
+    from foundry_rag.recovery.job_failures import eligible, worker_journal
 
     @app.orchestration_trigger(context_name="context")
     def t24_replay_pdf(context):
@@ -206,9 +206,9 @@ if os.environ.get("FOUNDRY_T24_FAILURES") == "1":
 
 
 def reconciler(blobs, access, store, token, settings, entries):
-    from foundry_rag.reconciliation import BlobReconciler, ReconcileQueries
-    from foundry_rag.reconcile_cleanup import ArtifactCleaner
-    from foundry_rag.azure_search import SearchConfig
+    from foundry_rag.recovery.reconciliation import BlobReconciler, ReconcileQueries
+    from foundry_rag.recovery.reconcile_cleanup import ArtifactCleaner
+    from foundry_rag.providers.azure_search import SearchConfig
     from foundry_rag.azure_search_publication import AzureSearchPublisher
     config = SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
                           int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536")),

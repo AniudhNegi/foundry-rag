@@ -12,10 +12,10 @@ import re
 from stat import S_IMODE
 from wsgiref.simple_server import make_server
 
-from .azure_blob import MAX_AUDIO_PREVIEW_BYTES
+from .providers.azure_blob import MAX_AUDIO_PREVIEW_BYTES
 from .browser_flow import _GITHUB, _HTML
 from .entra_api import guid
-from .private_formats import validate_body
+from .extractors.private_formats import validate_body
 from .t22_loopback import LocalServer, QuietHandler, _HOST, _BEARER, reply
 from .t40_smoke import StagingConsole
 
@@ -271,7 +271,7 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
                 if not 0 < len(raw) <= cap or response.status not in (200, 201, 202, 400, 401, 403, 404, 409, 413, 415, 429, 503):
                     raise ValueError("unexpected upstream response")
                 if media:
-                    from .audio_ingestion import pcm
+                    from .extractors.audio_ingestion import pcm
                     if response.getheader("Content-Type") != "audio/wav":
                         raise ValueError("unexpected media type")
                     pcm(raw, limit=MAX_AUDIO_PREVIEW_BYTES)

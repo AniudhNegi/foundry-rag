@@ -7,10 +7,10 @@ import io
 import json
 from pathlib import Path
 
-from .answering import answer, preview
-from .chunking import text_chunks
+from .query.answering import answer, preview
+from .extractors.chunking import text_chunks
 from .contracts import Modality, SourceState, SourceVersion, require_text
-from .retrieval import Scope
+from .query.retrieval import Scope
 
 
 def matching_lines(chunks, marker):

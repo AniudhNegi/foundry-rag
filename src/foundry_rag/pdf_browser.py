@@ -11,14 +11,14 @@ import re
 from threading import RLock
 from textwrap import wrap
 
-from .answering import answer, preview
-from .chunking import pdf_chunks
+from .query.answering import answer, preview
+from .extractors.chunking import pdf_chunks
 from .contracts import Modality, SourceState, SourceVersion
 from .demo import DemoIndex, DemoPublication
 from .pdf_probe import layout_pages
-from .pdf_structure import structured_blocks
+from .extractors.pdf_structure import structured_blocks
 from .publication import publish
-from .retrieval import Scope
+from .query.retrieval import Scope
 
 MAX_UPLOAD = 12 * 1024 * 1024
 MAX_EXTRACTED = 2000000

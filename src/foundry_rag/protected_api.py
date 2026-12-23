@@ -3,14 +3,14 @@
 import os
 from .bounded_wsgi import stage_server, trace_receipts_enabled
 
-from .azure_blob import AzureBlob
+from .providers.azure_blob import AzureBlob
 from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
-from .azure_search import AzureSearch, SearchConfig
+from .providers.azure_search import AzureSearch, SearchConfig
 from .entra_api import EntraAccessTokens, document_app
-from .cosmos_scope import PRIMARY, database_from_settings
-from .source_access import CosmosSourceAccess
-from .private_formats import admitted
+from .catalog.cosmos_scope import PRIMARY, database_from_settings
+from .catalog.source_access import CosmosSourceAccess
+from .extractors.private_formats import admitted
 
 
 def from_settings(settings, *, reranker=None, developer_ui=False):
@@ -59,8 +59,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                                private_formats=private_formats)
         if settings.get("FOUNDRY_T24_FAILURES") == "1":
             from .blob_ingress import CosmosIngressStore
-            from .failure_api import failure_routes
-            from .job_failures import FailureJournal, FailureQuery, eligible
+            from .recovery.failure_api import failure_routes
+            from .recovery.job_failures import FailureJournal, FailureQuery, eligible
             from azure.identity import ManagedIdentityCredential
 
             service = blob_service(settings)
@@ -75,8 +75,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                                     journal=FailureJournal(store), replay_allowed=replay_allowed)
     if settings.get("FOUNDRY_T27_SNAPSHOTS") == "1":
         from azure.identity import ManagedIdentityCredential
-        from .github_snapshot import workflow_from_settings
-        from .github_snapshot_api import snapshot_routes
+        from .github.github_snapshot import workflow_from_settings
+        from .github.github_snapshot_api import snapshot_routes
         snapshot_identity = ManagedIdentityCredential(client_id=settings["AZURE_CLIENT_ID"])
         snapshot_writers = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
                                              settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","), scope="Sources.Write")

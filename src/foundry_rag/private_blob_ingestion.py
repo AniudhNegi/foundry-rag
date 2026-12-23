@@ -5,10 +5,10 @@ import re
 from azure.core import MatchConditions
 
 from .blob_ingress import source_id, ingestion_job_id
-from .chunking import text_chunks
+from .extractors.chunking import text_chunks
 from .contracts import Modality, SourceVersion, digest
 from .operations import metric, operation
-from .private_formats import VIDEO, TEXT_MAX, AUDIO_MAX, IMAGE_MAX, VIDEO_MAX, from_name, text_lines
+from .extractors.private_formats import VIDEO, TEXT_MAX, AUDIO_MAX, IMAGE_MAX, VIDEO_MAX, from_name, text_lines
 
 _MAX_CHUNKS = 3000
 

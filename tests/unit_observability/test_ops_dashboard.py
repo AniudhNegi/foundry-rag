@@ -6,7 +6,7 @@ from unittest import TestCase
 from foundry_rag.operations import TokenRates, metric, observe_with, operation, usage
 from foundry_rag.ops_dashboard import AlertGate, AlertPolicy, dashboard, health_snapshot
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def module(path):

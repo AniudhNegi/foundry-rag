@@ -12,7 +12,7 @@ from pathlib import Path
 from threading import Lock
 
 from .t40_smoke import check_target
-from .private_formats import validate_body
+from .extractors.private_formats import validate_body
 
 _SHA = re.compile(r"[a-f0-9]{64}")
 _COLLECTION = "/v1/collections/synthetic-t22"

@@ -122,7 +122,7 @@ class SnapshotEntryTests(TestCase):
                 thread.join(timeout=5)
 
     def test_t27_worker_bindings_are_opt_in_and_distinct_from_t26_http(self):
-        path = Path(__file__).resolve().parents[1] / 'infra/t26-github/function_app.py'
+        path = Path(__file__).resolve().parents[2] / 'infra/t26-github/function_app.py'
         for enabled in (False, True):
             spec = importlib.util.spec_from_file_location('foundry_t27_candidate', path)
             module = importlib.util.module_from_spec(spec)

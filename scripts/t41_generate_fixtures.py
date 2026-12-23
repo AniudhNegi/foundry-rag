@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 from foundry_rag.t40_smoke import make_pdf
-from foundry_rag.private_formats import validate_body
+from foundry_rag.extractors.private_formats import validate_body
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEECH = "The audio calibration phrase is Copper Lantern."

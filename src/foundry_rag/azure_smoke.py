@@ -6,15 +6,15 @@ import os
 import re
 from time import sleep
 
-from .azure_blob import AzureBlob
-from .azure_blob_writer import AzureBlobWriter
+from .providers.azure_blob import AzureBlob
+from .providers.azure_blob_writer import AzureBlobWriter
 from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
-from .azure_search import SearchConfig, SearchError, AzureSearch, _API, _post_json
+from .providers.azure_search import SearchConfig, SearchError, AzureSearch, _API, _post_json
 from .azure_search_publication import AzureSearchPublisher
-from .chunking import PdfBlock, pdf_chunks
+from .extractors.chunking import PdfBlock, pdf_chunks
 from .contracts import Modality, SourceVersion
-from .cosmos_publication import CosmosPublicationCatalog
+from .catalog.cosmos_publication import CosmosPublicationCatalog
 from .document_flow import DocumentQuery, ingest_document
 from .publication import PublicationError
 from .search_schema import index_schema

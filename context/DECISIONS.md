@@ -2,6 +2,18 @@
 
 These choices specify the intended system. Implementation and deployment status is recorded in [PROGRESS.md](PROGRESS.md).
 
+## BL-002 branch-only repository organization
+
+- Group real implementations by responsibility while keeping stable Python
+  import aliases, public CLI entry points and protected worker behavior-pin
+  sources. Do not duplicate classes or module state.
+- Preserve package-relative source paths in artifacts and recursively
+  discover unit tests. Do not package private datasets or local credentials.
+- Group existing context files without discarding historical acceptance
+  evidence. The context index and repository map describe what is tracked.
+- Keep this refactor isolated from the current release until a separate
+  authorized integration decision and repeatable release verification.
+
 | Adopted choice | Reason or consequence |
 |---|---|
 | Blob Storage for documents and media; GitHub App sync for code | Existing blobs and direct uploads share one ingestion path. GitHub commits provide reproducible code snapshots and citations. |

@@ -9,13 +9,13 @@ import sys
 
 sys.path.insert(0, "/app/foundry-t22.pyz")
 from foundry_rag.azure_demo import container_apps_token_provider
-from foundry_rag.azure_search import _API
+from foundry_rag.providers.azure_search import _API
 from foundry_rag.blob_ingress import CosmosIngressStore
 from foundry_rag.contracts import digest
-from foundry_rag.cosmos_publication import _request
+from foundry_rag.catalog.cosmos_publication import _request
 from foundry_rag.entra_api import guid
 from foundry_rag.search_schema import index_schema
-from foundry_rag.source_access import CosmosSourceAccess
+from foundry_rag.catalog.source_access import CosmosSourceAccess
 
 
 COLLECTION = "synthetic-t22"
@@ -61,9 +61,9 @@ def seed(settings, *, request=_request, provider=container_apps_token_provider):
     if raw_git or pin_hash:
         if len(raw_git) > 2048 or not re.fullmatch(r"[a-f0-9]{64}", pin_hash) or sha256(raw_git.encode()).hexdigest() != pin_hash:
             raise ValueError("expected the separately reviewed Git fixture pin")
-        from foundry_rag.github_snapshot import SnapshotPin
-        from foundry_rag.github_webhook import mapping_records, _object
-        from foundry_rag.repository_entitlements import grant_record
+        from foundry_rag.github.github_snapshot import SnapshotPin
+        from foundry_rag.github.github_webhook import mapping_records, _object
+        from foundry_rag.github.repository_entitlements import grant_record
         pin = SnapshotPin(**json.loads(raw_git, object_pairs_hook=_object))
         if (pin.tenant != tenant or pin.collection != COLLECTION or pin.policy != COLLECTION
                 or pin.branch != "main" or pin.account != 69972736 or pin.repository == 1499772511

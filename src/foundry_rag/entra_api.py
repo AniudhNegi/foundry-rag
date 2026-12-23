@@ -8,13 +8,13 @@ from uuid import UUID
 
 import jwt
 
-from .azure_blob import BlobError
+from .providers.azure_blob import BlobError
 from .azure_models import FoundryError
-from .azure_search import SearchError
+from .providers.azure_search import SearchError
 from .contracts import JobState, Modality
-from .cosmos_publication import CatalogError
+from .catalog.cosmos_publication import CatalogError
 from .document_flow import DocumentQuery
-from .rerank import RerankUnavailable
+from .query.rerank import RerankUnavailable
 from .operations import capture_query_trace
 
 _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
@@ -222,7 +222,7 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
             if preview is None or not read_version(preview.citation.source):
                 return missing()
             if preview.citation.source.modality is Modality.AUDIO:
-                from .audio_ingestion import MAX_AUDIO_PREVIEW_BYTES, pcm
+                from .extractors.audio_ingestion import MAX_AUDIO_PREVIEW_BYTES, pcm
                 try:
                     pcm(preview.content, limit=MAX_AUDIO_PREVIEW_BYTES)
                 except ValueError:

@@ -3,6 +3,7 @@
 import argparse
 from pathlib import Path, PurePosixPath
 import subprocess
+import re
 from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
@@ -27,8 +28,11 @@ runpy.run_module(modules[mode], run_name="__main__")
 
 def archive_name(path):
     posix = PurePosixPath(path)
-    if posix.parent == SOURCE and (posix.suffix == ".py" or posix.name == "foundry_flow.js"):
-        return f"foundry_rag/{posix.name}"
+    if posix.is_relative_to(SOURCE):
+        relative = posix.relative_to(SOURCE)
+        if (re.fullmatch(r"(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py", relative.as_posix())
+                or relative.as_posix() in {"foundry_flow.js", "t22_signin.js"}):
+            return f"foundry_rag/{relative.as_posix()}"
     if path in REQUIREMENTS:
         return path
     return None

@@ -49,10 +49,15 @@ def build(commit, output):
         flags = json.loads((root / "host.json").read_text())["extensions"]["serviceBus"]
         if flags.get("maxConcurrentSessions") != 1 or flags.get("prefetchCount") != 0:
             raise ValueError("invalid session worker limits")
-        paths = command("git", "ls-tree", "-r", "--name-only", "-z", commit, "src/foundry_rag")
-        for raw in paths.decode().split("\0"):
-            if not re.fullmatch(r"src/foundry_rag/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py", raw):
+        paths = command("git", "ls-tree", "-rz", commit, "src/foundry_rag")
+        for row in filter(None, paths.decode().split("\0")):
+            metadata, raw = row.split("\t", 1)
+            mode, kind, _ = metadata.split()
+            if (not re.fullmatch(r"src/foundry_rag/(?:[A-Za-z0-9_]+/)*[A-Za-z0-9_]+\.py", raw)
+                    and raw not in {"src/foundry_rag/foundry_flow.js", "src/foundry_rag/t22_signin.js"}):
                 continue
+            if kind != "blob" or mode not in {"100644", "100755"}:
+                raise ValueError("expected a regular tracked application source file")
             dest = root / raw.removeprefix("src/")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(tracked(raw))

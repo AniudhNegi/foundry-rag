@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion
 from foundry_rag.document_flow import DocumentQuery
-from foundry_rag.failure_worker import traced_attempt
+from foundry_rag.recovery.failure_worker import traced_attempt
 from foundry_rag.operations import TokenRates, metric, observe_with, operation, usage
-from foundry_rag.ops_dashboard import AlertGate, AlertPolicy, dashboard, health_snapshot
+from foundry_rag.observability.ops_dashboard import AlertGate, AlertPolicy, dashboard, health_snapshot
 from foundry_rag.pdf_ingestion import extract_pdf
 
 

@@ -10,11 +10,11 @@ from uuid import uuid4
 from azure.core.exceptions import AzureError
 from azure.storage.blob import BlobSasPermissions, generate_blob_sas
 
-from .cosmos_scope import access_database
+from .catalog.cosmos_scope import access_database
 from .contracts import JobState, digest, require_text
-from .cosmos_publication import CatalogError, cosmos_headers
+from .catalog.cosmos_publication import CatalogError, cosmos_headers
 from .entra_api import Unauthorized, guid
-from .private_formats import DEFAULT, check_formats, from_media_type, validate_body
+from .extractors.private_formats import DEFAULT, check_formats, from_media_type, validate_body
 
 _ROUTE = re.compile(r"/v1/collections/([A-Za-z0-9_-]{1,64})/uploads")
 _EXT = re.compile(r"[a-z0-9]{1,12}")

@@ -9,10 +9,10 @@ from azure.identity import ManagedIdentityCredential
 from azure.servicebus import ServiceBusClient
 from azure.storage.blob import BlobServiceClient
 
-from .azure_blob import _ENDPOINT
+from .providers.azure_blob import _ENDPOINT
 from .azure_demo import container_apps_token_provider
 from .blob_ingress import BlobDiscovery, CosmosIngressStore, enrollments
-from .source_access import CosmosSourceAccess
+from .catalog.source_access import CosmosSourceAccess
 
 
 def blob_service(settings):
@@ -42,7 +42,7 @@ def main(argv=None):
     parser.add_argument("operation", choices=("inventory", "consume"))
     args = parser.parse_args(argv)
     settings = os.environ
-    from .cosmos_scope import PRIMARY, database_from_settings
+    from .catalog.cosmos_scope import PRIMARY, database_from_settings
     if database_from_settings(settings) != PRIMARY:
         raise ValueError("ordinary queue consumer must not target recovery database")
     access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"],
