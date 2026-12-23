@@ -8,7 +8,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .answering import SYSTEM_RULE
-from .operations import TokenRates, usage
+from .operations import TokenRates, usage, note_provider_http_failure
 
 from .provider_retry import retry_after_seconds
 
@@ -93,7 +93,11 @@ class FoundryModels:
         ):
             raise FoundryError("Foundry Entra token is missing or invalid")
         url = self.config.endpoint.rstrip("/") + "/openai/v1/" + route
-        payload = self.post_json(url, body, token, self.config.timeout)
+        try:
+            payload = self.post_json(url, body, token, self.config.timeout)
+        except FoundryError as error:
+            note_provider_http_failure(error.status, error.retry_after)
+            raise
         usage(payload, self.rate_for.get(body.get("model")))
         return payload
 

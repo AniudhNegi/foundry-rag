@@ -82,12 +82,25 @@ class Observation:
     root_stage: str
     outcome: str = "ok"
     reason: str | None = None
+    provider_status: int | None = None
+    provider_retry_after_s: int | None = None
 
     def finish_as(self, outcome, reason=None):
         if outcome not in ("ok", "retry", "failed", "denied", "abstain"):
             raise ValueError("invalid operation outcome")
         self.outcome = outcome
         self.reason = reason if isinstance(reason, str) and reason in _REASONS else None
+
+
+def note_provider_http_failure(status, retry_after):
+    """Capture numeric status/hint from a trusted provider adapter, never bodies."""
+    observer = _ACTIVE.get()
+    if observer is None or type(status) is not int or not 400 <= status <= 599:
+        return
+    observer.provider_status = status
+    observer.reason = "throttled" if status == 429 else "provider_rejected"
+    if type(retry_after) is int and 0 <= retry_after <= 61:
+        observer.provider_retry_after_s = retry_after
 
 
 @contextmanager
@@ -106,7 +119,8 @@ def operation(stage, *, version=None, attempt=None, trusted_parent=None):
     try:
         yield observer
     except Exception as error:
-        observer.finish_as("failed", "timeout" if isinstance(error, TimeoutError) else "processing_failed")
+        observer.finish_as("failed", observer.reason if observer.provider_status is not None else
+                           "timeout" if isinstance(error, TimeoutError) else "processing_failed")
         raise
     finally:
         _ACTIVE.reset(mark)
@@ -121,6 +135,10 @@ def operation(stage, *, version=None, attempt=None, trusted_parent=None):
                 receipt.append(row["trace_id"])
         if observer.reason is not None:
             row["reason_code"] = observer.reason
+        if observer.provider_status is not None:
+            row["provider_status"] = observer.provider_status
+            if observer.provider_retry_after_s is not None:
+                row["provider_retry_after_s"] = observer.provider_retry_after_s
         _emit(row)
 
 

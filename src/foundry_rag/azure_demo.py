@@ -1,10 +1,14 @@
 """Run the public synthetic RAG fixture using Azure models and a managed identity."""
 
 import argparse
+from base64 import urlsafe_b64decode
+from dataclasses import dataclass
 import ipaddress
 import json
 import os
 import re
+from threading import Lock
+import time
 from urllib.parse import urlencode, urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 
@@ -14,16 +18,44 @@ from .demo import DemoSession, QUESTION
 _CLIENT_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 
+@dataclass(frozen=True, repr=False)
+class _IdentityLease:
+    token: str
+    expires_on: object
+
+
+def _expiry(lease):
+    """Read cache lifetime only, never authenticate/authorize from parsed claims."""
+    value = lease.expires_on
+    if type(value) is int and value > 0:
+        return value
+    if isinstance(value, str) and re.fullmatch(r"[0-9]{1,12}", value):
+        return int(value)
+    # Some platform identity responses use formatted dates. JWT exp is a
+    # conservative cache hint from the trusted local endpoint, not a validation.
+    try:
+        raw = lease.token.split(".")[1]
+        if len(raw) > 16384:
+            return None
+        claim = json.loads(urlsafe_b64decode(raw + "=" * (-len(raw) % 4)))
+        exp = claim.get("exp")
+        return exp if type(exp) is int and exp > 0 else None
+    except (IndexError, ValueError, TypeError, AttributeError, UnicodeDecodeError):
+        return None
+
+
 def _read_token(request):
     # A managed identity header must never travel via a proxy or a redirect.
     with build_opener(ProxyHandler({}), _NoRedirect()).open(request, timeout=5) as response:
         raw = response.read(65537)
     if len(raw) > 65536:
         raise FoundryError("Managed identity response exceeds size limit")
-    return json.loads(raw)["access_token"]
+    row = json.loads(raw)
+    return _IdentityLease(row["access_token"], row.get("expires_on"))
 
 
-def container_apps_token_provider(settings, *, read_token=_read_token, resource="https://ai.azure.com"):
+def container_apps_token_provider(settings, *, read_token=_read_token, resource="https://ai.azure.com",
+                                  wall_clock=time.time, monotonic=time.monotonic):
     """Get an allowlisted service token from the local platform identity endpoint."""
     if resource not in ("https://ai.azure.com", "https://search.azure.com",
                         "https://storage.azure.com/", "https://cosmos.azure.com"):
@@ -52,12 +84,41 @@ def container_apps_token_provider(settings, *, read_token=_read_token, resource=
     params = urlencode({"resource": resource, "api-version": "2019-08-01",
                         "client_id": client})
 
+    # A closure is created for one exact local endpoint, identity and audience.
+    # Never cache user/delegated tokens, ACL results, document access or HTTP
+    # responses. Bound cache lifetime to 120 seconds and refresh 120 seconds
+    # before the trusted lease expiry. The lock collapses concurrent refreshes.
+    lock = Lock()
+    cached = None
+    expires = 0
+    refresh_at = 0
+
     def get_token():
-        req = Request(endpoint + "?" + params, headers={"X-IDENTITY-HEADER": header})
-        try:
-            return read_token(req)
-        except Exception:
-            raise FoundryError("Container Apps managed identity token request failed") from None
+        nonlocal cached, expires, refresh_at
+        with lock:
+            if cached is not None and monotonic() < refresh_at and wall_clock() + 120 < expires:
+                return cached
+            # Do not fall back to stale credentials when refresh fails.
+            cached = None
+            req = Request(endpoint + "?" + params, headers={"X-IDENTITY-HEADER": header})
+            try:
+                lease = read_token(req)
+                token = lease.token if isinstance(lease, _IdentityLease) else lease
+                if (not isinstance(token, str) or not token or len(token) > 65536
+                        or not token.isascii() or any(ord(c) < 33 or ord(c) == 127 for c in token)):
+                    raise ValueError("invalid managed identity token")
+                if isinstance(lease, _IdentityLease):
+                    expiry = _expiry(lease)
+                    if expiry is not None:
+                        remaining = expiry - wall_clock()
+                        if remaining <= 0:
+                            raise ValueError("expired managed identity token")
+                        ttl = min(120, remaining - 120)
+                        if ttl > 0:
+                            cached, expires, refresh_at = token, expiry, monotonic() + ttl
+                return token
+            except Exception:
+                raise FoundryError("Container Apps managed identity token request failed") from None
 
     return get_token
 
