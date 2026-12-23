@@ -18,6 +18,8 @@ param wireSha string
 param functionPackageBytes string
 param functionPackageSha string
 param imageWireBytes string
+param dualPackageManifestBase64 string = ''
+param dualPackageManifestSha string = ''
 
 // Foundation must already exist. Reuse its VNet, registry and exact identities.
 module publisher '../release/t39-private-proof.bicep' = if (deployApproved) {
@@ -38,6 +40,8 @@ module publisher '../release/t39-private-proof.bicep' = if (deployApproved) {
     functionPackageBytes: functionPackageBytes
     functionPackageSha: functionPackageSha
     imageWireBytes: imageWireBytes
+    dualPackageManifestBase64: dualPackageManifestBase64
+    dualPackageManifestSha: dualPackageManifestSha
   }
 }
 

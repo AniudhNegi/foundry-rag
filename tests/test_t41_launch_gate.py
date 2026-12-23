@@ -117,7 +117,33 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "explicitly park video"):
             self.check()
         self.evidence["approval"]["release_profile"] = "five-modalities-video-parked"
+        with self.assertRaisesRegex(ValueError, "two-worker release approval"):
+            self.check()
+        from t43_dual_package import BASELINE, BEHAVIOR, hash_json
+        old={"commit":BASELINE,"bytes":100,"sha256":"1"*64,"scan_sha256":"2"*64,
+             "queue_contract":"3"*64,"host_contract":"4"*64,"worker_behavior":dict.fromkeys(BEHAVIOR,"5"*64)}
+        candidate={**old,"commit":self.commit,"sha256":"6"*64,"worker_behavior":dict.fromkeys(BEHAVIOR,"7"*64)}
+        dual={"schema":"t43-dual-worker-v1","run":self.run.run_id,"source":self.commit,
+              "images":{"bytes":100,"sha256":"8"*64},"baseline":old,"candidate":candidate}
+        self.evidence["dual_package_manifest"]=dual
+        self.evidence["approval"].update(dual_package_manifest_sha256=hash_json(dual),
+            baseline_worker_commit=old["commit"],baseline_worker_sha256=old["sha256"],
+            candidate_worker_sha256=candidate["sha256"])
+        from t22_deadline import utc
+        started=int(utc(self.run.started).timestamp())
+        self.evidence["dual_sender_window"]={"run":self.run.run_id,"manifest_sha256":self.pin,
+            "commit":self.commit,"dual_manifest_sha256":hash_json(dual),"started_epoch":started,
+            "cleanup_epoch":int(utc(self.run.cleanup).timestamp()),"hard_expiry_epoch":int(utc(self.run.expires).timestamp()),
+            "sender_observed_epoch":started-600,"send_epoch":started+4200,"receiver_cutoff_epoch":started+5400}
         self.assertEqual(self.check()["stage"], "providers")
+        self.evidence["dual_sender_window"]["cleanup_epoch"]+=1
+        with self.assertRaisesRegex(ValueError,"protected resource deadlines"):
+            self.check()
+        self.evidence["dual_sender_window"]["cleanup_epoch"]-=1
+        self.evidence["approval"]["candidate_worker_sha256"]="9"*64
+        with self.assertRaisesRegex(ValueError, "two-worker package pins not approved"):
+            self.check()
+        self.evidence["approval"]["candidate_worker_sha256"]=candidate["sha256"]
         self.evidence["access"]["video_storage_exception_scope_approved"] = self.evidence["access"]["storage_exception_scope_approved"]
         with self.assertRaisesRegex(ValueError, "temporary access"):
             self.check()

@@ -7,6 +7,7 @@ from t22_deadline import utc
 from t40_check_preview import check
 from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
 from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, reviewed
+from t43_dual_package import checked_manifest
 
 HEX = re.compile(r"[a-f0-9]{64}")
 ACCESS = {
@@ -66,6 +67,33 @@ def verify_stage(manifest, pin, commit, stage, evidence, now):
     run, _ = reviewed(manifest, pin)
     verify_ci(commit, evidence["ci"])
     posted = verify_cost(evidence["cost"], evidence["approval"], now, run, pin, commit)
+    if isinstance(run, FiveModalityStagingRun):
+        # The first Azure write must wait until both exact worker packages
+        # have been built, scanned and separately pinned by the owner.
+        approval=evidence["approval"]
+        dual=evidence.get("dual_package_manifest")
+        dual_pin=approval.get("dual_package_manifest_sha256")
+        if not isinstance(dual,dict) or not isinstance(dual_pin,str):
+            raise ValueError("five-profile exact two-worker release approval required")
+        old,new=checked_manifest(dual,dual_pin,run.run_id,commit)
+        if (approval.get("baseline_worker_commit")!=old["commit"]
+                or approval.get("baseline_worker_sha256")!=old["sha256"]
+                or approval.get("candidate_worker_sha256")!=new["sha256"]):
+            raise ValueError("five-profile exact two-worker package pins not approved")
+        window=evidence.get("dual_sender_window")
+        if (not isinstance(window,dict) or window.get("run")!=run.run_id
+                or window.get("manifest_sha256")!=pin or window.get("commit")!=commit
+                or window.get("dual_manifest_sha256")!=dual_pin
+                or window.get("started_epoch")!=int(utc(run.started).timestamp())
+                or window.get("cleanup_epoch")!=int(utc(run.cleanup).timestamp())
+                or window.get("hard_expiry_epoch")!=int(utc(run.expires).timestamp())
+                or any(type(window.get(k)) is not int for k in ("sender_observed_epoch","send_epoch","receiver_cutoff_epoch"))
+                or not window["sender_observed_epoch"] < window["send_epoch"] <= window["sender_observed_epoch"]+5400
+                or not window["started_epoch"]<=window["send_epoch"]
+                or not window["send_epoch"]+900<=window["receiver_cutoff_epoch"]<=window["cleanup_epoch"]
+                or window["receiver_cutoff_epoch"]>window["sender_observed_epoch"]+7200
+                or stage=="foundation" and now.timestamp()>=window["send_epoch"]):
+            raise ValueError("five-profile sender window differs from protected resource deadlines")
     if not utc(run.started) <= now < utc(run.cleanup) - timedelta(minutes=15):
         raise ValueError("insufficient staging time")
     if stage == "foundation" and now > utc(run.started) + timedelta(minutes=10):

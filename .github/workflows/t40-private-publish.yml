@@ -44,7 +44,7 @@ jobs:
       vars.T40_PRIVATE_PUBLISH_ENABLED == 'reviewed-staging-publish' &&
       github.sha == vars.T40_PRIVATE_PUBLISH_SOURCE_SHA
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: ${{ startsWith(vars.T40_PRIVATE_RELAY_ADDRESS, 'sb://fdrt40-c41f') && 120 || 45 }}
     environment: t40-private-publish
     permissions:
       actions: read
@@ -58,6 +58,9 @@ jobs:
       SEND_EPOCH: ${{ vars.T40_PRIVATE_SEND_EPOCH }}
       EXPIRES_EPOCH: ${{ vars.T40_PRIVATE_EXPIRES_EPOCH }}
       APPROVAL_ENVIRONMENT_ID: ${{ vars.T40_PRIVATE_APPROVAL_ENVIRONMENT_ID }}
+      T43_RESOURCE_STARTED_EPOCH: ${{ vars.T43_RESOURCE_STARTED_EPOCH }}
+      T43_RESOURCE_CLEANUP_EPOCH: ${{ vars.T43_RESOURCE_CLEANUP_EPOCH }}
+      T43_RESOURCE_HARD_EXPIRY_EPOCH: ${{ vars.T43_RESOURCE_HARD_EXPIRY_EPOCH }}
       DOTNET_CLI_TELEMETRY_OPTOUT: '1'
     steps:
       - name: Verify exact protected approval and run window before building
@@ -69,8 +72,23 @@ jobs:
           [[ "$SEND_EPOCH" =~ ^[0-9]{10}$ && "$EXPIRES_EPOCH" =~ ^[0-9]{10}$ ]]
           [[ "$APPROVAL_ENVIRONMENT_ID" =~ ^[1-9][0-9]{0,14}$ ]]
           now=$(date -u +%s)
-          (( SEND_EPOCH > now && SEND_EPOCH - now <= 1800 ))
-          (( EXPIRES_EPOCH >= SEND_EPOCH + 900 && EXPIRES_EPOCH - now <= 7200 ))
+          if [[ "$RELAY_ADDRESS" == sb://fdrt40-c41f* ]]; then
+            [[ "$RELAY_ADDRESS" =~ ^sb://fdrt40-c41f[a-z0-9]{4,8}-relay\.servicebus\.windows\.net/release$ ]]
+            [[ "$T43_RESOURCE_STARTED_EPOCH" =~ ^[1-9][0-9]{9}$ && "$T43_RESOURCE_CLEANUP_EPOCH" =~ ^[1-9][0-9]{9}$ && "$T43_RESOURCE_HARD_EXPIRY_EPOCH" =~ ^[1-9][0-9]{9}$ ]]
+            # Longer unmetered build/receiver coordination is not a longer
+            # metered run or a shorter protected cleanup. Resource start and
+            # cutoff are exact operator-reviewed values for this same run.
+            (( SEND_EPOCH > now && SEND_EPOCH - now <= 5400 )) || exit 1
+            (( T43_RESOURCE_STARTED_EPOCH <= SEND_EPOCH && T43_RESOURCE_STARTED_EPOCH >= now - 600 )) || exit 1
+            (( T43_RESOURCE_CLEANUP_EPOCH - T43_RESOURCE_STARTED_EPOCH <= 14700 )) || exit 1
+            (( T43_RESOURCE_HARD_EXPIRY_EPOCH - T43_RESOURCE_STARTED_EPOCH <= 20700 )) || exit 1
+            (( T43_RESOURCE_HARD_EXPIRY_EPOCH - T43_RESOURCE_CLEANUP_EPOCH >= 6000 )) || exit 1
+            (( EXPIRES_EPOCH >= SEND_EPOCH + 900 && EXPIRES_EPOCH - now <= 7200 )) || exit 1
+            (( EXPIRES_EPOCH <= T43_RESOURCE_CLEANUP_EPOCH )) || exit 1
+          else
+            (( SEND_EPOCH > now && SEND_EPOCH - now <= 1800 )) || exit 1
+            (( EXPIRES_EPOCH >= SEND_EPOCH + 900 && EXPIRES_EPOCH - now <= 7200 )) || exit 1
+          fi
           gh api "repos/AniudhNegi/foundry-rag/actions/runs/$GITHUB_RUN_ID/approvals" |
             jq -e --argjson env "$APPROVAL_ENVIRONMENT_ID" \
               'length == 1 and .[0].state == "approved" and .[0].user.id == 69972736
@@ -112,9 +130,35 @@ jobs:
           python3 scripts/t40_function_package.py build "$GITHUB_SHA" "$package"
           mkdir "$RUNNER_TEMP/function-scan"
           unzip -q "$package" -d "$RUNNER_TEMP/function-scan"
-          "$scanner/grype" "dir:$RUNNER_TEMP/function-scan" --fail-on high
+          "$scanner/grype" "dir:$RUNNER_TEMP/function-scan" --fail-on high | tee "$RUNNER_TEMP/candidate-package-scan.log"
           printf 'image-wire-bytes=%s\n' "$(stat -c%s "$RUNNER_TEMP/images.oci")"
-          cat "$RUNNER_TEMP/images.oci" "$package" > "$RUNNER_TEMP/release.oci"
+          # Only the exact five-input namespace uses a dual worker release.
+          # The already-reviewed prior source must be built and scanned anew;
+          # a distinct marker on the same worker behavior is not an upgrade.
+          run="${RELAY_ADDRESS#sb://fdrt40-}"
+          run="${run%-relay.servicebus.windows.net/release}"
+          if [[ "$run" == c41f* ]]; then
+            [[ "$run" =~ ^c41f[a-z0-9]{4,8}$ ]]
+            baseline=a3e2f6a37e2af86e78f12e9f38f205f96bdcb6e4
+            git fetch --no-tags --depth=1 origin "$baseline"
+            git worktree add --detach "$RUNNER_TEMP/t43-baseline" "$baseline"
+            (
+              cd "$RUNNER_TEMP/t43-baseline"
+              test "$(git rev-parse HEAD)" = "$baseline"
+              python3 scripts/t40_function_package.py build "$baseline" "$RUNNER_TEMP/baseline-package.zip" > "$RUNNER_TEMP/baseline-build.log"
+            )
+            mkdir "$RUNNER_TEMP/baseline-package-scan"
+            unzip -q "$RUNNER_TEMP/baseline-package.zip" -d "$RUNNER_TEMP/baseline-package-scan"
+            "$scanner/grype" "dir:$RUNNER_TEMP/baseline-package-scan" --fail-on high | tee "$RUNNER_TEMP/baseline-package-scan.log"
+            python3 scripts/t43_dual_package.py pack "$run" "$GITHUB_SHA" "$RUNNER_TEMP/images.oci" \
+              "$RUNNER_TEMP/baseline-package.zip" "$package" \
+              "$(sha256sum "$RUNNER_TEMP/baseline-package-scan.log" | cut -d ' ' -f1)" \
+              "$(sha256sum "$RUNNER_TEMP/candidate-package-scan.log" | cut -d ' ' -f1)" \
+              "$RUNNER_TEMP/release.oci" "$RUNNER_TEMP/dual-package-manifest.json"
+            printf 'dual-manifest-base64='; base64 -w0 "$RUNNER_TEMP/dual-package-manifest.json"; printf '\n'
+          else
+            cat "$RUNNER_TEMP/images.oci" "$package" > "$RUNNER_TEMP/release.oci"
+          fi
           (( $(stat -c%s "$RUNNER_TEMP/release.oci") <= 536870912 ))
           # Only the short manifest and digests leave the runner at this stage.
           printf 't39-source=%s\nreceipt-sha256=%s\n' "$GITHUB_SHA" "$pin"
@@ -128,7 +172,10 @@ jobs:
           set -euo pipefail
           dotnet restore --locked-mode
           dotnet build --no-restore -warnaserror
-          while (( $(date -u +%s) < SEND_EPOCH )); do sleep 5; done
+          while (( $(date -u +%s) < SEND_EPOCH )); do
+            (( $(date -u +%s) + 480 < EXPIRES_EPOCH ))
+            sleep 5
+          done
           (( $(date -u +%s) <= SEND_EPOCH + 90 ))
 
       - name: Acquire short-lived identity scoped only to one Relay connection
@@ -144,6 +191,9 @@ jobs:
           set -euo pipefail
           now=$(date -u +%s)
           (( now >= SEND_EPOCH && now <= SEND_EPOCH + 90 && now + 480 < EXPIRES_EPOCH ))
+          if [[ "$RELAY_ADDRESS" == sb://fdrt40-c41f* ]]; then
+            (( now >= T43_RESOURCE_STARTED_EPOCH && EXPIRES_EPOCH <= T43_RESOURCE_CLEANUP_EPOCH ))
+          fi
           wire="$RUNNER_TEMP/release.oci"
           bytes=$(stat -c%s "$wire")
           digest=$(sha256sum "$wire" | cut -d ' ' -f1)

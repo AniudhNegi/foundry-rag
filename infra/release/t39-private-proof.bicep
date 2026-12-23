@@ -22,6 +22,8 @@ param wireSha string
 param functionPackageBytes string = ''
 param functionPackageSha string = ''
 param imageWireBytes string = ''
+param dualPackageManifestBase64 string = ''
+param dualPackageManifestSha string = ''
 
 var dotnetImage = 'mcr.microsoft.com/dotnet/sdk@sha256:cfc63bfc6fbaab90db58e073df75f84b89b19fae78dcd685e4f4ab60a2de1e17'
 var cliImage = 'mcr.microsoft.com/azure-cli@sha256:e69d29b75d1473f69e94de04c43f85e93d0257621b0f018369b91540ba48bf6a'
@@ -160,7 +162,21 @@ if [[ "$MODE" = publish ]]; then
     [[ "$REGISTRY" =~ ^fdrt40[a-z0-9]{8,12}$ ]]
     curl -fsS --max-time 45 "$base/t40_function_package.py" -o t40_function_package.py
     printf '%s  %s\n' "$PACKAGE_TOOL_SHA" t40_function_package.py | sha256sum --check --strict
-    python3 t40_function_package.py split "$input" images.oci released-package.zip "$PACKAGE_BYTES" "$PACKAGE_SHA" "$IMAGE_WIRE_BYTES" "$SOURCE"
+    if [[ "$REGISTRY" == fdrt40c41f* ]]; then
+      [[ "$REGISTRY" =~ ^fdrt40c41f[a-z0-9]{4,8}$ ]]
+      [[ "$DUAL_MANIFEST_SHA" =~ ^[a-f0-9]{64}$ && "$DUAL_TOOL_SHA" =~ ^[a-f0-9]{64}$ ]]
+      [[ -n "$DUAL_MANIFEST_B64" ]]
+      curl -fsS --max-time 45 "$base/t43_dual_package.py" -o t43_dual_package.py
+      printf '%s  %s\n' "$DUAL_TOOL_SHA" t43_dual_package.py | sha256sum --check --strict
+      printf '%s' "$DUAL_MANIFEST_B64" | base64 -d > dual-package-manifest.json
+      printf '%s  %s\n' "$DUAL_MANIFEST_SHA" dual-package-manifest.json | sha256sum --check --strict
+      python3 t43_dual_package.py split "$input" dual-package-manifest.json "$WIRE_SHA" "$DUAL_MANIFEST_SHA" "${REGISTRY#fdrt40}" "$SOURCE" images.oci baseline-package.zip candidate-package.zip
+      printf '%s  %s\n' "$PACKAGE_SHA" candidate-package.zip | sha256sum --check --strict
+      [[ "$(stat -c%s candidate-package.zip)" == "$PACKAGE_BYTES" && "$(stat -c%s images.oci)" == "$IMAGE_WIRE_BYTES" ]]
+    else
+      [[ -z "$DUAL_MANIFEST_B64" && -z "$DUAL_MANIFEST_SHA" ]]
+      python3 t40_function_package.py split "$input" images.oci released-package.zip "$PACKAGE_BYTES" "$PACKAGE_SHA" "$IMAGE_WIRE_BYTES" "$SOURCE"
+    fi
     input=images.oci
   fi
   bash t39_registry_job.sh "$MODE" "$CLIENT_ID" "$REGISTRY" "$T39_EXPIRES" receipt.json "$RECEIPT_SHA" < "$input"
@@ -170,11 +186,31 @@ if [[ "$MODE" = publish ]]; then
     trap 'rm -rf -- "$AZURE_CONFIG_DIR"' EXIT
     az login --identity --client-id "$CLIENT_ID" --allow-no-subscriptions --only-show-errors >/dev/null
     account="fdrt40fn${REGISTRY#fdrt40}"
-    az storage blob upload --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file released-package.zip --overwrite false --only-show-errors --output none
-    az storage blob download --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file verified-package.zip --only-show-errors --output none
-    printf '%s  %s\n' "$PACKAGE_SHA" verified-package.zip | sha256sum --check --strict
-    printf 't40-private-function-package-verified sha256:%s\n' "$PACKAGE_SHA"
-    python3 t40_function_package.py submit-private verified-package.zip "$PACKAGE_SHA" "${REGISTRY#fdrt40}" "$T39_EXPIRES"
+    if [[ "$REGISTRY" == fdrt40c41f* ]]; then
+      run="${REGISTRY#fdrt40}"
+      for role in baseline candidate; do
+        (( $(date -u +%s) < T39_EXPIRES ))
+        package="$role-package.zip"
+        package_sha=$(sha256sum "$package" | cut -d ' ' -f1)
+        blob="upgrade-$package_sha.zip"
+        python3 t43_dual_package.py verify-package "$package" dual-package-manifest.json "$DUAL_MANIFEST_SHA" "$run" "$SOURCE" "$role"
+        az storage blob upload --auth-mode login --account-name "$account" --container-name function-incoming --name "$blob" --file "$package" --overwrite false --only-show-errors --output none
+        az storage blob download --auth-mode login --account-name "$account" --container-name function-incoming --name "$blob" --file "verified-$package" --only-show-errors --output none
+        python3 t43_dual_package.py verify-package "verified-$package" dual-package-manifest.json "$DUAL_MANIFEST_SHA" "$run" "$SOURCE" "$role"
+        printf 't43-private-%s-package-staged sha256:%s\n' "$role" "$package_sha"
+      done
+      # Only the approved old package is initially deployed. The candidate is
+      # staged for a separately approved, drained worker-upgrade execution.
+      baseline_sha=$(sha256sum verified-baseline-package.zip | cut -d ' ' -f1)
+      python3 t40_function_package.py submit-private verified-baseline-package.zip "$baseline_sha" "$run" "$T39_EXPIRES"
+      echo 't43-baseline-scm-accepted; candidate-not-submitted'
+    else
+      az storage blob upload --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file released-package.zip --overwrite false --only-show-errors --output none
+      az storage blob download --auth-mode login --account-name "$account" --container-name function-incoming --name released-package.zip --file verified-package.zip --only-show-errors --output none
+      printf '%s  %s\n' "$PACKAGE_SHA" verified-package.zip | sha256sum --check --strict
+      printf 't40-private-function-package-verified sha256:%s\n' "$PACKAGE_SHA"
+      python3 t40_function_package.py submit-private verified-package.zip "$PACKAGE_SHA" "${REGISTRY#fdrt40}" "$T39_EXPIRES"
+    fi
   fi
   echo 't39-private-publish-three-images-verified-before-upload'
 else
@@ -199,6 +235,10 @@ var commonEnv = [
   { name: 'PACKAGE_BYTES', value: functionPackageBytes }
   { name: 'PACKAGE_SHA', value: functionPackageSha }
   { name: 'IMAGE_WIRE_BYTES', value: imageWireBytes }
+  { name: 'DUAL_MANIFEST_B64', value: dualPackageManifestBase64 }
+  { name: 'DUAL_MANIFEST_SHA', value: dualPackageManifestSha }
+  { name: 'DUAL_TOOL_SHA', value: fileHashes.?t43DualPackage ?? '' }
+  { name: 'WIRE_SHA', value: wireSha }
 ]
 
 var modes = ['publish', 'readback']
