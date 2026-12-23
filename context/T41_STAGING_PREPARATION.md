@@ -139,3 +139,19 @@ repository and reader entitlement in the disposable collection before
 the authorized browser reserves the pinned snapshot job. The original
 Foundry repository is rejected as a synthetic fixture target. No actual
 GitHub fixture repository or App credential was created by these tests.
+
+
+## Separate bounded checkpoint fixture
+
+The base five-fixture manifest remains unchanged. To exercise three actual
+PDF checkpoint ranges (1–8, 9–16, 17), the operator may pass
+`--recovery-pdf <generated-file> --recovery-pin <reviewed-sha256>` to the
+T41 staging console *only after approval of that exact extra fixture*.
+The local operator validates the pin, 64 KiB bound, 17 pages and per-page
+synthetic marker before exposing its optional browser selection. The default
+console cannot serve or upload it; the enabled console accepts the exact bytes
+once, with the same persistent attempt and source-scope guards. There is no
+change to the runtime API or default manifest. This enables a future real
+recovery exercise; actual checkpoint reuse, interruption, replay and telemetry
+must still be observed in Azure. No file, deployment or cost is authorized by
+this code change.

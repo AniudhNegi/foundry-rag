@@ -10,8 +10,9 @@ from unittest import TestCase
 
 from foundry_rag.audio_ingestion import wave_bytes
 from foundry_rag.t40_smoke import make_pdf
-from foundry_rag.t41_smoke import app, load_fixtures, _FILES, _COLLECTION
+from foundry_rag.t41_smoke import app, load_fixtures, load_recovery, _FILES, _COLLECTION
 from test_image_ingestion import png
+from test_pdf_checkpoints import fixture as recovery_fixture
 
 TENANT = "11111111-1111-1111-1111-111111111111"
 CLIENT = "22222222-2222-2222-2222-222222222222"
@@ -116,6 +117,43 @@ class RelayTests(TestCase):
         self.assertEqual(self.upload(relay, "video.mp4")[0][0], "502 Bad Gateway")
         self.assertEqual(self.upload(self.make(), "video.mp4")[0][0], "409 Conflict")
         self.assertEqual(len(self.calls), 2)
+
+    def test_recovery_requires_exact_hash_and_generated_17_pages(self):
+        key = recovery_fixture(self.root / "recovery.pdf")
+        path = self.root / (key + ".pdf")
+        raw = path.read_bytes()
+        self.assertEqual(load_recovery(path, key), raw)
+        with self.assertRaises(ValueError):
+            load_recovery(path, "f" * 64)
+        different = recovery_fixture(self.root / "short.pdf", count=16)
+        with self.assertRaises(ValueError):
+            load_recovery(self.root / (different + ".pdf"), different)
+        link = self.root / "link.pdf"
+        link.symlink_to(path)
+        with self.assertRaises(ValueError):
+            load_recovery(link, key)
+        with self.assertRaises(ValueError):
+            self.make(recovery=self.data["document.pdf"])
+
+    def test_recovery_upload_is_opt_in_and_deduplicated_across_restarts(self):
+        key = recovery_fixture(self.root / "recovery.pdf")
+        raw = load_recovery(self.root / (key + ".pdf"), key)
+        default = self.make()
+        self.assertNotIn(b"recovery.pdf", self.call(default, "/")[1])
+        self.assertEqual(self.call(default, "/fixtures/recovery.pdf")[0][0], "404 Not Found")
+        path = _COLLECTION + "/uploads"
+        self.assertEqual(self.call(default, path, "POST", raw, "application/pdf")[0][0], "403 Forbidden")
+        relay = self.make(recovery=raw)
+        self.assertIn(b"recovery.pdf", self.call(relay, "/")[1])
+        self.assertEqual(self.call(relay, "/fixtures/recovery.pdf")[1], raw)
+        self.assertEqual(self.call(relay, path, "POST", raw + b"x", "application/pdf")[0][0], "403 Forbidden")
+        self.assertEqual(self.call(relay, path, "POST", raw, "application/pdf")[0][0], "201 Created")
+        self.assertEqual(self.call(self.make(recovery=raw), path, "POST", raw, "application/pdf")[0][0], "409 Conflict")
+        self.assertEqual(len(self.calls), 1)
+        self.response = Response(200, b'{"status":"queued"}')
+        status_path = _COLLECTION + "/sources/" + key + "/status"
+        self.assertEqual(self.call(relay, status_path)[0][0], "200 OK")
+        self.assertEqual(self.call(default, status_path)[0][0], "404 Not Found")
 
     def test_playable_audio_only_from_accepted_source(self):
         relay = self.make()

@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime, timezone
 from hashlib import sha256
 import http.client
+from io import BytesIO
 from importlib.resources import files
 import json
 import os
@@ -25,6 +26,8 @@ _FILES = {"document.pdf": ("pdf", "application/pdf"), "note.txt": ("txt", "text/
           "audio.wav": ("wav", "audio/wav"), "image.png": ("png", "image/png"), "video.mp4": ("mp4", "video/mp4")}
 _SHA = re.compile(r"[a-f0-9]{64}")
 _MAX = 8 * 1024 * 1024
+_RECOVERY = "recovery.pdf"
+_RECOVERY_MAX = 64 * 1024
 
 
 def load_fixtures(directory, pin):
@@ -57,13 +60,45 @@ def load_fixtures(directory, pin):
     return result
 
 
-def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github=None, replay=None, clock=None):
+def check_recovery(raw):
+    """Only the 17-page, generated checkpoint fixture fits this extra scope."""
+    from pypdf import PdfReader
+    if not isinstance(raw, bytes) or not 1 <= len(raw) <= _RECOVERY_MAX:
+        raise ValueError("invalid recovery fixture size")
+    validate_body("pdf", raw)
+    reader = PdfReader(BytesIO(raw), strict=True)
+    if reader.is_encrypted or len(reader.pages) != 17:
+        raise ValueError("expected exactly three checkpoint ranges (17 pages)")
+    for index, page in enumerate(reader.pages, 1):
+        if page.extract_text().strip() != f"Evidence page {index}":
+            raise ValueError("recovery fixture is not the reviewed synthetic text")
+    return raw
+
+
+def load_recovery(path, pin):
+    path = Path(path)
+    if (not isinstance(pin, str) or not _SHA.fullmatch(pin) or path.is_symlink()
+            or not path.is_file() or not 1 <= path.stat().st_size <= _RECOVERY_MAX):
+        raise ValueError("expected separately reviewed recovery PDF and hash")
+    raw = path.read_bytes()
+    if sha256(raw).hexdigest() != pin:
+        raise ValueError("recovery PDF does not match approval")
+    return check_recovery(raw)
+
+
+def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github=None, replay=None,
+        recovery=None, clock=None):
     tenant, client, audience = map(guid, (tenant, client, audience))
     if (set(fixtures) != set(_FILES) or not callable(connect) or cutoff.tzinfo is None
             or not all(isinstance(v, bytes) and 1 <= len(v) <= _MAX for v in fixtures.values())):
         raise ValueError("reviewed fixtures, deadline and private connection required")
     for name, raw in fixtures.items():
         validate_body(_FILES[name][0], raw)
+    file_types = dict(_FILES)
+    fixtures = dict(fixtures)
+    if recovery is not None:
+        fixtures[_RECOVERY] = check_recovery(recovery)
+        file_types[_RECOVERY] = ("pdf", "application/pdf")
     directory = Path(receipts).resolve(strict=True)
     if not directory.is_dir() or S_IMODE(directory.stat().st_mode) & 0o077:
         raise ValueError("fixture receipts require an owner-only directory")
@@ -78,7 +113,7 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
                 or not _SHA.fullmatch(replay["job_id"]) or type(replay["generation"]) is not int or not 0 <= replay["generation"] < 3):
             raise ValueError("exact approved synthetic replay required")
     clock = clock or (lambda: datetime.now(timezone.utc))
-    digest_to_name = {(_FILES[name][1], sha256(raw).digest()): name for name, raw in fixtures.items()}
+    digest_to_name = {(file_types[name][1], sha256(raw).digest()): name for name, raw in fixtures.items()}
     if len(digest_to_name) != len(fixtures):
         raise ValueError("ambiguous fixture digests")
 
@@ -103,7 +138,7 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
         return result
 
     def known(source):
-        return source in {accepted(name) for name in _FILES} or bool(
+        return source in {accepted(name) for name in file_types} or bool(
             github and accepted("github") and source == github["source_id"])
 
     html = _HTML.replace(b"Local developer test. Use short-lived test tokens. This page does not sign in to Entra.",
@@ -115,7 +150,7 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
                            '<p id="signin-status" role="status">Not signed in.</p>'
                            '<input type="hidden" id="read"><input type="hidden" id="write"></section>').encode() + html[end:]
     html = html.replace(b'id="collection"', b'id="collection" value="synthetic-t22" readonly')
-    options = ''.join(f'<option value="{name}">{name}</option>' for name in _FILES).encode()
+    options = ''.join(f'<option value="{name}">{name}</option>' for name in file_types).encode()
     html = html.replace(b'<label>PDF <input type="file" id="file" accept=".pdf,application/pdf"></label>',
                         b'<label>Generated fixture <select id="fixture">' + options + b'</select></label>'
                         b'<input type="hidden" id="file" data-formats="pdf,txt,wav,png,mp4">')
@@ -132,15 +167,17 @@ def app(tenant, client, audience, connect, *, fixtures, cutoff, receipts, github
     if flow.count(original) != 1:
         raise ValueError("unexpected browser script upload entry point")
     flow = flow.replace(original, b'''    const selected = el("fixture").value;
-    if (!/^(document\\.pdf|note\\.txt|audio\\.wav|image\\.png|video\\.mp4)$/.test(selected)) throw new Error("Invalid synthetic fixture.");
+    if (!/^(document\\.pdf|note\\.txt|audio\\.wav|image\\.png|video\\.mp4|recovery\\.pdf)$/.test(selected)) throw new Error("Invalid synthetic fixture.");
     const fixture = await fetch("/fixtures/" + selected, {cache: "no-store", credentials: "omit", redirect: "error"});
     if (!fixture.ok) throw new Error("Fixture unavailable.");
     const blob = await fixture.blob();
     const file = new File([blob], selected, {type: blob.type});''')
+    if recovery is None:
+        flow = flow.replace(b"|recovery\\.pdf", b"")
     routes = {"/": (html, "text/html; charset=utf-8"), "/auth/callback": (html, "text/html; charset=utf-8"),
               "/assets/t22-signin.js": (scripts.joinpath("t22_signin.js").read_bytes(), "text/javascript; charset=utf-8"),
               "/assets/foundry-flow.js": (flow, "text/javascript; charset=utf-8")}
-    routes.update({"/fixtures/" + name: (raw, _FILES[name][1]) for name, raw in fixtures.items()})
+    routes.update({"/fixtures/" + name: (raw, file_types[name][1]) for name, raw in fixtures.items()})
 
     def serve(env, start):
         def fail(status, message):
@@ -259,7 +296,12 @@ def main():
         parser.add_argument("--" + name, required=True)
     parser.add_argument("--scope", type=Path, help="Separately approved synthetic GitHub/replay identities")
     parser.add_argument("--scope-pin", help="SHA-256 of that exact review record")
+    parser.add_argument("--recovery-pdf", type=Path, help="Separately approved 17-page generated fixture")
+    parser.add_argument("--recovery-pin", help="SHA-256 of that exact PDF")
     args = parser.parse_args()
+    if bool(args.recovery_pdf) != bool(args.recovery_pin):
+        parser.error("recovery PDF requires its separately reviewed digest")
+    recovery = load_recovery(args.recovery_pdf, args.recovery_pin) if args.recovery_pdf else None
     scope = {}
     if bool(args.scope) != bool(args.scope_pin):
         parser.error("scope requires its reviewed digest")
@@ -275,7 +317,7 @@ def main():
     fixtures = load_fixtures(args.fixtures, args.manifest_pin)
     connect = lambda: StagingConsole(args.run, args.api_host)
     with make_server("127.0.0.1", 8765, app(args.tenant, args.client, args.audience, connect,
-                     fixtures=fixtures, cutoff=datetime.fromisoformat(args.cutoff), receipts=args.receipts, **scope),
+                     fixtures=fixtures, cutoff=datetime.fromisoformat(args.cutoff), receipts=args.receipts, recovery=recovery, **scope),
                      server_class=LocalServer, handler_class=QuietHandler) as server:
         server.serve_forever()
 
