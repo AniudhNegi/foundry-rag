@@ -1,6 +1,6 @@
 # Foundry RAG — release backlog
 
-Priority order: P0 repository structure/cleanup; P1 semantic cache and LLM-as-judge; P2 dependent runtime verification; P3 UI; P4 video (lowest). CD priority remains unassigned pending owner direction; no backlog item expands the current release.
+Priority order: P0 repository structure/cleanup; P1 semantic cache and LLM-as-judge; P2 dependent runtime verification and CI/CD; P3 UI; P4 video (lowest); no backlog item expands the current release.
 
 ## BL-002 — Improve repository and code structure
 
@@ -30,19 +30,19 @@ Priority order: P0 repository structure/cleanup; P1 semantic cache and LLM-as-ju
 - **Goal:** Verify the generated answer against the original query and authorized retrieved evidence before returning it. Check factual support, completeness, relevance, faithfulness, and citation accuracy.
 - **Acceptance:** Use bounded verification with structured verdicts; if unsupported or incomplete, allow a limited evidence-grounded repair or abstain. Fail closed on access/citation errors; never let the verifier bypass data permissions. Measure added latency, token usage, failure handling and judge agreement; support configurable risk-based verification and ceilings. Test prompt injection, conflicting evidence, partial and hallucinated answers, and unavailable verifier behavior.
 
+## BL-004 — Optimize CI and implement continuous delivery via Azure Container Registry (ACR)
+
+- **Priority:** P2.
+- **Status:** Backlog; schedule after current-release acceptance.
+- **Goal:** On an approved release, CI builds and tests the application images, scans them, pushes immutable tagged/digest-pinned images to private ACR, and CD deploys from ACR to approved Azure Container Apps environments. Avoid reliance on local images.
+- **Acceptance:** Use scoped workload identity, protected environment approvals, exact digest promotion and health checks, reproducible rollout, rollback to known-good image, and measured CI/CD duration improvements. Reuse the existing private publishing proof; never deploy or incur Azure spend without approval or modify subscription/billing settings.
+
 ## BL-005 — Improve the application UI
 
 - **Priority:** P3.
 - **Status:** Backlog; schedule after current-release acceptance.
 - **Goal:** Make the user-facing experience polished, responsive and intuitive for source upload, ingestion progress, queries, citations/previews, authorization feedback and errors.
 - **Acceptance:** Review existing UI work (including preserved local design edits) and define user flows; support only enabled input types, provide accessible keyboard/navigation and loading/error states, and verify end-to-end flows on desktop and mobile. Preserve security controls and source-version citations.
-
-## BL-004 — Implement continuous delivery via Azure Container Registry (ACR)
-
-- **Priority:** TBD (not ranked by owner).
-- **Status:** Backlog; schedule after current-release acceptance.
-- **Goal:** On an approved release, CI builds and tests the application images, scans them, pushes immutable tagged/digest-pinned images to private ACR, and CD deploys from ACR to approved Azure Container Apps environments. Avoid reliance on local images.
-- **Acceptance:** Use scoped workload identity, protected environment approvals, exact digest promotion and health checks, reproducible rollout, rollback to known-good image, and measured CI/CD duration improvements. Reuse the existing private publishing proof; never deploy or incur Azure spend without approval or modify subscription/billing settings.
 
 ## BL-001 — Video input and video-specific citation validation
 
@@ -64,7 +64,7 @@ These are approximate engineering effort ranges for future work after the curren
 | P1 · BL-003 — Semantic caching | 12–18 hours | Measure hit rate, quality, latency and cost; hosted validation only after approval. Tenant and ACL isolation are mandatory. |
 | P1 · BL-006 — Offline/staging LLM-as-judge | 8–12 hours | Calibrate against labelled examples; hosted evaluation and costs separately approved. |
 | P2 (after judge calibration) · BL-007 — Runtime answer verification | 12–20 hours | Depends on calibrated rubrics; benchmark retries, latency, cost and failure behavior before hosted rollout. |
+| P2 · BL-004 — CD via private ACR | 8–12 hours | Approve exact deployment environments, credentials and budget. Allow a separately approved rollout/rollback rehearsal. |
 | P3 · BL-005 — UI improvements | 8–16 hours | Define screens and review existing local design changes; validate desktop/mobile and accessibility. Larger redesign would require re-estimation. |
-| TBD (not ranked by owner) · BL-004 — CD via private ACR | 8–12 hours | Approve exact deployment environments, credentials and budget. Allow a separately approved rollout/rollback rehearsal. |
 | P4 (lowest) · BL-001 — Video input | 6–10 hours | One separately approved 4–6-hour hosted video/fault/cleanup window, if prerequisites pass; provider availability may extend this. |
 | **Total local engineering effort** | **62–100 hours** | Excludes approval, hosted tests and production rollout. Independent tracks may overlap in calendar time. |
