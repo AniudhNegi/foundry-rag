@@ -1,13 +1,14 @@
 """Compose the authenticated document API with managed-identity Azure readers."""
 
 import os
-from wsgiref.simple_server import make_server
+from .bounded_wsgi import stage_server, trace_receipts_enabled
 
 from .azure_blob import AzureBlob
 from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
 from .azure_search import AzureSearch, SearchConfig
 from .entra_api import EntraAccessTokens, document_app
+from .cosmos_scope import PRIMARY, database_from_settings
 from .source_access import CosmosSourceAccess
 from .private_formats import admitted
 
@@ -20,7 +21,11 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
 
     tokens = EntraAccessTokens(settings["ENTRA_TENANT_ID"], settings["ENTRA_API_CLIENT_ID"],
                                settings["ENTRA_ALLOWED_CLIENT_IDS"].split(","))
-    access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"], token("https://cosmos.azure.com"))
+    database = database_from_settings(settings)
+    recovery = database != PRIMARY
+    if recovery and (developer_ui or settings.get("FOUNDRY_T24_FAILURES") == "1" or settings.get("FOUNDRY_T27_SNAPSHOTS") == "1"):
+        raise ValueError("T43 recovery API is read-only and synthetic-only")
+    access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"], token("https://cosmos.azure.com"), database=database)
     dimensions = int(settings.get("FOUNDRY_EMBEDDING_DIMENSIONS", "1536"))
     search = AzureSearch(SearchConfig(settings["FOUNDRY_SEARCH_ENDPOINT"], settings["FOUNDRY_SEARCH_INDEX"],
                                       dimensions, settings["FOUNDRY_EMBEDDING_VERSION"]),
@@ -29,15 +34,16 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dimensions),
                            token("https://ai.azure.com"))
-    blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived"}), token("https://storage.azure.com/"))
+    blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived-t43" if recovery else "derived"}), token("https://storage.azure.com/"))
     reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,
-                        search=search, blob=blob, models=models, reranker=reranker)
+                        search=search, blob=blob, models=models, reranker=reranker,
+                          trace_receipts=trace_receipts_enabled(settings, settings.get("FOUNDRY_API_LISTEN", "127.0.0.1")))
 
     private_formats = admitted(settings)
     if private_formats != frozenset({"pdf"}) and "FOUNDRY_INPUT_ENROLLMENTS" not in settings:
         raise ValueError("private text profile requires input enrollments")
-    if "FOUNDRY_INPUT_ENROLLMENTS" in settings:
+    if not recovery and "FOUNDRY_INPUT_ENROLLMENTS" in settings:
         from .blob_ingress import enrollments, upload_routes
         from .ingestion_worker import blob_service
 
@@ -55,7 +61,7 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
 
             service = blob_service(settings)
             access.failure_query = FailureQuery(access.endpoint,
-                                                ManagedIdentityCredential(client_id=settings["AZURE_CLIENT_ID"]))
+                                                ManagedIdentityCredential(client_id=settings["AZURE_CLIENT_ID"]), database=database)
             store = CosmosIngressStore(access)
             def replay_allowed(ref):
                 return eligible(ref, store=store, access=access, blobs=service,
@@ -100,5 +106,5 @@ if __name__ == "__main__":
     if host != "127.0.0.1" and os.environ.get("FOUNDRY_LOCAL_BROWSER") == "1":
         raise ValueError("developer browser requires loopback binding")
     port = int(os.environ.get("FOUNDRY_API_PORT", "8000"))
-    with make_server(host, port, app) as server:
+    with stage_server(host, port, app, os.environ) as server:
         server.serve_forever()

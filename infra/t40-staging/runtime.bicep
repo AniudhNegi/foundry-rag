@@ -118,6 +118,7 @@ resource api 'Microsoft.App/containerApps@2025-01-01' = if (startable) {
           { name: 'FOUNDRY_T41_PRIVATE_BLOB_FORMATS', value: privateBlobFormats }
           { name: 'FOUNDRY_PIPELINE_VERSION', value: pipelineVersion }
           { name: 'FOUNDRY_STAGE_OPERATION_LOGS', value: '1' }
+          { name: 'FOUNDRY_T42_QUERY_RUN', value: startsWith(runId, 'c41') ? runId : '' }
           { name: 'FOUNDRY_OPENAI_ENDPOINT', value: 'https://${toLower(foundryName)}.openai.azure.com' }
           { name: 'FOUNDRY_EMBEDDING_DEPLOYMENT', value: 'foundry-rag-embedding-dev' }
           { name: 'FOUNDRY_ANSWER_DEPLOYMENT', value: 'foundry-rag-answer-dev' }

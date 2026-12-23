@@ -60,7 +60,7 @@ class EntraApiTests(TestCase):
                "HTTP_AUTHORIZATION": token, **extra}
         setup_testing_defaults(env)
         response = []
-        result = self.app(env, lambda code, headers: response.append(code))
+        result = self.app(env, lambda code, headers: (response.append(code), setattr(self, "headers", dict(headers))))
         return response[0], json.loads(b"".join(result))
 
     def test_verified_user_gets_only_status(self):
@@ -90,7 +90,7 @@ class EntraApiTests(TestCase):
         self.assertEqual(self.request(self.token())[0], "404 Not Found")
         self.assertEqual(len(self.checked), 1)
 
-    def document_routes(self, reranker=None):
+    def document_routes(self, reranker=None, trace_receipts=False):
         self.source = SourceVersion(self.tenant, "guide", "v1", "reader", Modality.PDF, SourceState.ACTIVE)
         self.chunk = Chunk(Citation(self.source, page=63), 0, "Document D | 1.29", "fixture", "v1")
         self.opened, self.reads, self.calls = [], [], []
@@ -126,13 +126,34 @@ class EntraApiTests(TestCase):
         self.app = document_app(
             self.tokens, allowed=self.allowed, load_status=self.load, open_catalog=open_catalog,
             can_read=lambda principal, collection, version: self.version_access and version == self.source,
-            search=self.search, blob=self.blob, models=self.models, reranker=reranker,
+            search=self.search, blob=self.blob, models=self.models, reranker=reranker, trace_receipts=trace_receipts,
         )
 
     def post_question(self, token, body=b'{"question":"What is the score?"}', **extra):
         return self.request(token, REQUEST_METHOD="POST", PATH_INFO=self.base + "/answer",
                             CONTENT_LENGTH=str(len(body)), CONTENT_TYPE="application/json",
                             **{"wsgi.input": BytesIO(body), **extra})
+
+    def test_trace_header_only_authorized_successful_answer_in_opt_in(self):
+        from foundry_rag.operations import observe_with
+        events = []
+        self.document_routes(trace_receipts=True)
+        with observe_with(events.append):
+            self.assertEqual(self.post_question(self.token())[0], "200 OK")
+            trace = self.headers["X-Foundry-Query-Trace"]
+            roots = [r for r in events if r.get("stage") == r.get("root_stage") == "query"]
+            self.assertEqual([r["trace_id"] for r in roots], [trace])
+            self.assertEqual(self.post_question(self.token())[0], "200 OK")
+            self.assertNotEqual(self.headers["X-Foundry-Query-Trace"], trace)
+            self.assertEqual(self.request(self.token())[0], "200 OK")
+            self.assertNotIn("X-Foundry-Query-Trace", self.headers)
+            self.assertEqual(self.post_question(self.token(oid=self.outsider))[0], "404 Not Found")
+            self.assertNotIn("X-Foundry-Query-Trace", self.headers)
+            self.assertEqual(self.post_question(self.token(), b'{}')[0], "400 Bad Request")
+            self.assertNotIn("X-Foundry-Query-Trace", self.headers)
+        self.document_routes()
+        self.assertEqual(self.post_question(self.token())[0], "200 OK")
+        self.assertNotIn("X-Foundry-Query-Trace", self.headers)
 
     def test_reranker_receives_only_authorized_published_evidence(self):
         scored = []

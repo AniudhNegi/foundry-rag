@@ -7,6 +7,7 @@ from azure.core import MatchConditions
 from azure.core.exceptions import ResourceNotFoundError
 from pypdf import __version__
 
+from .cosmos_scope import access_database
 from .blob_ingress import ingestion_job_id
 from .azure_pdf_checkpoints import job_scope
 from .azure_search import SearchError, _decode
@@ -118,7 +119,7 @@ class ArtifactCleaner:
             payload = {k: v for k, v in row.items() if not k.startswith("_")}
             payload.update(status=status, reconciliation_reason=reason)
             code, result = access.request("PUT", access.endpoint +
-                "/dbs/foundry-operations/colls/jobs/docs/" + job["id"], headers, json.dumps(payload).encode())
+                f"/dbs/{access_database(access)}/colls/jobs/docs/" + job["id"], headers, json.dumps(payload).encode())
             if code in (409, 412):
                 continue
             if code != 200 or any(result.get(k) != v for k, v in payload.items()):

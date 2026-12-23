@@ -53,12 +53,12 @@ def run_queries(request, cases, *, deadline, clock=time.time):
     """304 single-attempt queries in 38 eight-request waves.
 
     request(case, timeout_seconds) must perform a single API call and return
-    ok/expected_denial/error/timeout after bounded I/O and citation validation.
+    ok/expected_denial/error/timeout or {outcome, trace_id} after bounded I/O and citation validation.
     The barrier synchronizes dispatch, not proof of server-side overlap.
     """
     if not isinstance(cases, (tuple, list)) or not cases:
         raise ValueError("reviewed answer cases required")
-    observations = []
+    observations, seen_traces = [], set()
     with ThreadPoolExecutor(max_workers=_CONCURRENCY) as pool:
         for wave in range(_QUERY_COUNT // _CONCURRENCY):
             if clock() >= deadline:
@@ -71,20 +71,36 @@ def run_queries(request, cases, *, deadline, clock=time.time):
                 start = clock()
                 if start >= deadline:
                     return None
+                trace = None
                 try:
                     outcome = request(case, min(25, deadline - start))
-                    if outcome not in {"ok", "expected_denial", "error", "timeout"}:
+                    if isinstance(outcome, dict):
+                        candidate = outcome.get("trace_id")
+                        if (set(outcome) == {"outcome", "trace_id"} and isinstance(candidate, str)
+                                and re.fullmatch(r"[a-f0-9]{32}", candidate) and int(candidate, 16)):
+                            trace, outcome = candidate, outcome["outcome"]
+                        else:
+                            outcome = "error"
+                    if not isinstance(outcome, str) or outcome not in {"ok", "expected_denial", "error", "timeout"}:
                         outcome = "error"
                 except TimeoutError:
                     outcome = "timeout"
                 except Exception:
                     outcome = "error"
-                return {"ordinal": index, "start_ms": int(start * 1000),
-                        "end_ms": int(clock() * 1000), "outcome": outcome}
+                row = {"ordinal": index, "start_ms": int(start * 1000),
+                       "end_ms": int(clock() * 1000), "outcome": outcome}
+                if trace:
+                    row["trace_id"] = trace
+                return row
             futures = [pool.submit(call, wave * _CONCURRENCY + i) for i in range(_CONCURRENCY)]
             for future in futures:
                 row = future.result()
                 if row is not None:
+                    trace = row.get("trace_id")
+                    if trace:
+                        if trace in seen_traces:
+                            row["outcome"] = "error"
+                        seen_traces.add(trace)
                     observations.append(row)
             # Stop further billable activity after any scope/availability failure.
             if len(observations) != (wave + 1) * _CONCURRENCY or any(

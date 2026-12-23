@@ -42,6 +42,9 @@ def main(argv=None):
     parser.add_argument("operation", choices=("inventory", "consume"))
     args = parser.parse_args(argv)
     settings = os.environ
+    from .cosmos_scope import PRIMARY, database_from_settings
+    if database_from_settings(settings) != PRIMARY:
+        raise ValueError("ordinary queue consumer must not target recovery database")
     access = CosmosSourceAccess(settings["FOUNDRY_COSMOS_ENDPOINT"],
                                container_apps_token_provider(settings, resource="https://cosmos.azure.com"))
     with blob_service(settings) as service:

@@ -8,6 +8,7 @@ from azure.core import MatchConditions
 from pypdf import PdfReader, __version__
 from pypdf.errors import PdfReadError
 
+from .cosmos_scope import access_database
 from .azure_blob_writer import AzureBlobWriter
 from .azure_demo import container_apps_token_provider
 from .azure_models import FoundryConfig, FoundryModels
@@ -126,7 +127,7 @@ def private_pdf_processor(settings, blobs, access, *, token_for=None):
                           dims, settings["FOUNDRY_EMBEDDING_VERSION"])
     writer = AzureSearchPublisher(config, token("https://search.azure.com"))
     writer.reconciled = settings.get("FOUNDRY_T25_RECONCILE") == "1"
-    derived = AzureBlobWriter(settings["FOUNDRY_BLOB_ENDPOINT"], "derived", token("https://storage.azure.com/"))
+    derived = AzureBlobWriter(settings["FOUNDRY_BLOB_ENDPOINT"], "derived-t43" if access_database(access) != "foundry-operations" else "derived", token("https://storage.azure.com/"))
     models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dims),
@@ -134,7 +135,7 @@ def private_pdf_processor(settings, blobs, access, *, token_for=None):
 
     def catalog_for(source):
         return CosmosPublicationCatalog(access.endpoint, source.tenant_id, source.source_id,
-                                        access.get_token, request=access.request)
+                                        access.get_token, request=access.request, database=access_database(access))
 
     def publish(source, chunks, catalog):
         ingest_document(source, chunks, catalog=catalog, blob_writer=derived, search_writer=writer,

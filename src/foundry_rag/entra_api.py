@@ -1,5 +1,6 @@
 """Authenticate delegated Entra tokens and scope status, answers and previews."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass, fields
 import json
 import re
@@ -14,6 +15,7 @@ from .contracts import JobState, Modality
 from .cosmos_publication import CatalogError
 from .document_flow import DocumentQuery
 from .rerank import RerankUnavailable
+from .operations import capture_query_trace
 
 _TOKEN = re.compile(r"(?i:Bearer) ([A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+)")
 _SOURCE = r"/v1/collections/([a-zA-Z0-9_-]{1,64})/sources/([a-zA-Z0-9_-]{1,128})/"
@@ -143,7 +145,7 @@ def _citation_location(citation):
     return {"locator": locator, "version": citation.source.version}
 
 
-def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None):
+def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search, blob, models, reranker=None, trace_receipts=False):
     """Serve status, answers and previews through one tenant-bound API.
 
     The host supplies fresh source and version entitlements. open_catalog
@@ -195,14 +197,18 @@ def document_app(tokens, *, allowed, load_status, open_catalog, can_read, search
                 return missing()
             query = DocumentQuery(catalog, search, blob, models, read_version, reranker=reranker)
             if method == "POST":
-                answer = query.query(question)
+                with capture_query_trace() if trace_receipts else nullcontext([]) as receipt:
+                    answer = query.query(question)
                 if not entitled():
                     return missing()
                 base = f"/v1/collections/{collection}/sources/{source}/citations/"
+                extra = ()
+                if trace_receipts and len(receipt) == 1:
+                    extra = (("X-Foundry-Query-Trace", receipt[0]),)
                 return send("200 OK", {"abstained": answer.abstained, "claims": [
                     {"quote": claim.quote, "citation_url": base + claim.evidence_id,
                      **_citation_location(claim.citation)} for claim in answer.claims
-                ]})
+                ]}, extra)
             preview = query.resolve(evidence_id)
             if preview is None or not read_version(preview.citation.source):
                 return missing()

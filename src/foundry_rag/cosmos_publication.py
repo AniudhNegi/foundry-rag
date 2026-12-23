@@ -10,6 +10,7 @@ from urllib.request import Request, build_opener
 
 from .azure_blob import BlobSlice
 from .azure_models import _NoRedirect
+from .cosmos_scope import PRIMARY, database_name
 from .contracts import Chunk, Citation, Modality, SourceState, SourceVersion, digest, require_text
 
 _ENDPOINT = re.compile(r"https://[a-z0-9][a-z0-9-]{1,42}[a-z0-9]\.documents\.azure\.com/?")
@@ -81,12 +82,13 @@ class _Candidate:
 class CosmosPublicationCatalog:
     """Use the trusted control plane to stage/revoke; scope the read-only identity separately."""
 
-    def __init__(self, endpoint, tenant_id, source_id, get_token, *, request=_request):
+    def __init__(self, endpoint, tenant_id, source_id, get_token, *, request=_request, database=PRIMARY):
         if not isinstance(endpoint, str) or not _ENDPOINT.fullmatch(endpoint):
             raise ValueError("expected an Azure Cosmos HTTPS endpoint")
         require_text(tenant_id, "tenant")
         require_text(source_id, "source")
         self.endpoint = endpoint.rstrip("/")
+        self.database = database_name(endpoint, database)
         self.tenant_id, self.source_id = tenant_id, source_id
         self.key = digest(tenant_id, source_id)
         self.get_token, self.request = get_token, request
@@ -101,7 +103,7 @@ class CosmosPublicationCatalog:
             data = json.dumps(payload, separators=(",", ":"), allow_nan=False).encode("utf-8")
             if len(data) > _LIMIT - 4096:
                 raise CatalogError("publication manifest exceeds the supported size")
-        url = self.endpoint + _PATH + (f"/{self.key}" if method != "POST" else "")
+        url = self.endpoint + f"/dbs/{self.database}/colls/publication/docs" + (f"/{self.key}" if method != "POST" else "")
         return self.request(method, url, headers, data)
 
     def _record(self, row):

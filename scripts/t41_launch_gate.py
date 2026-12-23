@@ -21,6 +21,12 @@ ACCESS = {
 }
 
 
+def access_for(run):
+    if isinstance(run, CombinedStagingRun):
+        return (ACCESS - {"external_vault_connection_cleanup_armed"}) | {"disposable_vault_scope_approved"}
+    return ACCESS
+
+
 def verify_cost(cost, approval, now, run, pin, commit):
     """Reserve all outstanding charges and the approved whole-test amount."""
     if cost.get("currency") != "INR" or not timedelta(0) <= now - utc(cost["observed_at"]) <= timedelta(minutes=30):
@@ -67,7 +73,7 @@ def verify_stage(manifest, pin, commit, stage, evidence, now):
                    evidence["armed"], utc(run.started), workflow_name="T41 protected staging teardown",
                    environment_name="t41-private-teardown")
     records = evidence["access"]
-    if set(records) != ACCESS:
+    if set(records) != access_for(run):
         raise ValueError("missing independently scoped temporary access and exception approvals")
     for name, row in records.items():
         if (row.get("run") != run.run_id or row.get("commit") != commit or row.get("manifest_sha256") != pin

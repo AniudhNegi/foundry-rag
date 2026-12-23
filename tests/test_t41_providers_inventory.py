@@ -10,7 +10,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun, reviewed as t40_reviewed, stage_stack, tick
-from t41_inventory import inventory, reviewed, STAGES
+from t41_inventory import inventory, reviewed, STAGES, CombinedStagingRun
 
 
 class TestT41Inventory(unittest.TestCase):
@@ -29,6 +29,19 @@ class TestT41Inventory(unittest.TestCase):
         self.assertGreater(list(stages).index("functions"), list(stages).index("access"))
         with self.assertRaises(ValueError):
             t40_reviewed(self.manifest, fingerprint(self.manifest))
+
+    def test_combined_recovery_inventory_fits_exact_dispatch_bound(self):
+        start = datetime(2026, 12, 23, 12, tzinfo=timezone.utc)
+        run = CombinedStagingRun.new("c41d23a01", start, "a" * 32, start + timedelta(hours=4))
+        manifest = inventory(run, "5b55257f-3868-4b63-a7b0-e395df4dca09")
+        _, stages = reviewed(manifest, fingerprint(manifest))
+        self.assertEqual(len(stages["recovery-data"]), 12)
+        self.assertEqual(sum(map(len, stages.values())), 143)
+        encoded = json.dumps(manifest, separators=(",", ":"))
+        self.assertGreater(len(encoded), 30000)
+        self.assertLessEqual(len(encoded), 40000)
+        workflow = Path(__file__).resolve().parents[1] / ".github/workflows/t41-private-teardown.yml"
+        self.assertIn('${#MANIFEST} -le 40000', workflow.read_text())
 
     def test_expanded_teardown_deletes_in_dependency_order(self):
         run, stages = reviewed(self.manifest, fingerprint(self.manifest))
@@ -73,6 +86,24 @@ class TestT41Providers(unittest.TestCase):
         cls.template = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/providers.bicep"), "--stdout"]))
         cls.github_network = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-network.bicep"), "--stdout"]))
         cls.foundation = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t40-staging/foundation.bicep"), "--stdout"]))
+        cls.combined_vault = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-network-combined.bicep"), "--stdout"]))
+        cls.combined_secret = json.loads(subprocess.check_output([exe, "build", str(root / "infra/t41-staging/github-secret-combined.bicep"), "--stdout"]))
+
+    def test_combined_vault_is_private_disposable_and_credential_parameter_secure(self):
+        vaults = [x for x in self.combined_vault["resources"] if x["type"] == "Microsoft.KeyVault/vaults"]
+        self.assertEqual(len(vaults), 1)
+        props = vaults[0]["properties"]
+        self.assertEqual(props["publicNetworkAccess"], "Disabled")
+        self.assertEqual(props["networkAcls"]["defaultAction"], "Deny")
+        self.assertEqual(props["networkAcls"]["bypass"], "None")
+        self.assertTrue(props["enableRbacAuthorization"])
+        self.assertEqual(props["accessPolicies"], [])
+        self.assertFalse(self.combined_vault["parameters"]["deployApproved"]["defaultValue"])
+        self.assertNotIn("fdr-github-9c5ce900", json.dumps(self.combined_vault))
+        self.assertEqual(self.combined_secret["parameters"]["fixturePem"]["type"].lower(), "securestring")
+        self.assertFalse(self.combined_secret["parameters"]["importApproved"]["defaultValue"])
+        self.assertEqual(set(self.combined_secret["outputs"]), {"secretRef"})
+        self.assertNotIn("fixturePem", json.dumps(self.combined_secret["outputs"]))
 
     def test_all_provider_resources_off_and_no_public_video_or_cognitive_api(self):
         for name in ("deployApproved", "videoStorageExceptionApproved"):

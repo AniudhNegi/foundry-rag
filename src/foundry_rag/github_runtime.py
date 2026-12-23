@@ -23,6 +23,9 @@ def worker_identity(client_id):
 
 @contextmanager
 def services(settings, *, scan_jobs=False):
+    from .cosmos_scope import PRIMARY, database_from_settings
+    if database_from_settings(settings) != PRIMARY:
+        raise ValueError('GitHub webhook must not target recovery database')
     if settings.get('FOUNDRY_T26_GITHUB') != '1':
         raise ValueError('GitHub App integration is disabled')
     app_id = positive_id(int(settings['FOUNDRY_GITHUB_APP_ID']))
@@ -37,7 +40,7 @@ def services(settings, *, scan_jobs=False):
     with ExitStack() as stack:
         pending = None
         if scan_jobs:
-            query = FailureQuery(access.endpoint, credential)
+            query = FailureQuery(access.endpoint, credential, database=access.database)
             stack.callback(query.close)
 
             def pending():

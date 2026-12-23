@@ -4,6 +4,7 @@ import json
 
 from azure.core.exceptions import ResourceNotFoundError
 
+from .cosmos_scope import PRIMARY, access_database
 from .blob_ingress import BlobDiscovery, event_location, ingestion_job_id, source_id
 from .contracts import SourceVersion, digest
 from .cosmos_publication import CatalogError, CosmosPublicationCatalog, cosmos_headers, _ETAG
@@ -14,8 +15,8 @@ from .private_formats import DEFAULT, check_formats, from_name
 class ReconcileQueries:
     """SDK continuation handling; inventory metadata is never caller supplied."""
 
-    def __init__(self, client):
-        self.db = client.get_database_client("foundry-operations")
+    def __init__(self, client, *, database=PRIMARY):
+        self.db = client.get_database_client(database)
 
     def sources(self, account):
         return self.db.get_container_client("sources").query_items(
@@ -42,7 +43,7 @@ class BlobReconciler:
 
     def _catalog(self, tenant, source):
         return CosmosPublicationCatalog(self.access.endpoint, tenant, source, self.access.get_token,
-                                        request=self.access.request)
+                                        request=self.access.request, database=access_database(self.access))
 
     def _binding(self, row):
         """Preserve unrelated control fields; replay after interrupted cross-container writes."""
@@ -66,7 +67,7 @@ class BlobReconciler:
             headers = cosmos_headers(self.access.get_token, key, strong=False)
             headers.update({"If-Match": old["_etag"], "Content-Type": "application/json"})
             status, result = self.access.request("PUT", self.access.endpoint +
-                "/dbs/foundry-operations/colls/sources/docs/" + key, headers, json.dumps(payload).encode())
+                f"/dbs/{access_database(self.access)}/colls/sources/docs/" + key, headers, json.dumps(payload).encode())
             if status in (409, 412):
                 continue
             if status != 200 or any(result.get(k) != v for k, v in payload.items()):

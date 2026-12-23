@@ -31,6 +31,9 @@ app = df.DFApp()
 @contextmanager
 def services():
     settings = os.environ
+    from foundry_rag.cosmos_scope import PRIMARY
+    if settings.get("FOUNDRY_COSMOS_DATABASE", PRIMARY) != PRIMARY or settings.get("FOUNDRY_T43_RECOVERY_RUN"):
+        raise ValueError("ordinary Functions consumer must not target recovery database")
     if (settings.get("FOUNDRY_T23_DURABLE_WORKER") != "1"
             or settings.get("FOUNDRY_CHECKPOINT_PRIVATE_PDF") != "1"):
         raise RuntimeError("T23 durable worker is disabled")
@@ -50,7 +53,7 @@ def services():
         try:
             if settings.get("FOUNDRY_T24_FAILURES") == "1" or settings.get("FOUNDRY_T25_RECONCILE") == "1":
                 from foundry_rag.job_failures import FailureQuery
-                query = FailureQuery(access.endpoint, identity)
+                query = FailureQuery(access.endpoint, identity, database=access.database)
                 access.failure_query = query
                 access.reconcile_client = query.client
             with BlobServiceClient(endpoint, identity, retry_total=0) as blobs:
@@ -212,7 +215,7 @@ def reconciler(blobs, access, store, token, settings, entries):
                           settings["FOUNDRY_EMBEDDING_VERSION"])
     search = AzureSearchPublisher(config, token("https://search.azure.com"))
     return BlobReconciler(blobs, entries, store, settings["FOUNDRY_PIPELINE_VERSION"],
-                          ReconcileQueries(access.reconcile_client),
+                          ReconcileQueries(access.reconcile_client, database=access.database),
                           cleaner=ArtifactCleaner(blobs, search, store), private_formats=admitted(settings))
 
 

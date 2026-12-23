@@ -8,6 +8,7 @@ from fnmatch import fnmatchcase
 from t22_watchdog import Unavailable
 from t40_foundry_access import verify_existing
 from t40_inventory import guid
+from t41_inventory import CombinedStagingRun
 
 VAULT_ROLE = "4633458b-17de-408a-b874-0445c86b69e6"
 ARM = "2022-04-01"
@@ -15,6 +16,9 @@ VAULT_VERSION = "2023-07-01"
 
 
 def vault(run):
+    if isinstance(run, CombinedStagingRun):
+        return (f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
+                f"Microsoft.KeyVault/vaults/fdrt41kv{run.run_id}")
     return f"/subscriptions/{run.subscription}/resourceGroups/rag_foundry_test/providers/Microsoft.KeyVault/vaults/fdr-github-9c5ce900"
 
 
@@ -52,6 +56,10 @@ def connection_absent(run, azure):
 
 
 def preflight(run, azure):
+    if isinstance(run, CombinedStagingRun):
+        if azure.call("GET", vault(run), VAULT_VERSION) is not None:
+            raise ValueError("temporary credential vault already exists")
+        return
     connection_absent(run, azure)
     # Exact secret-scoped RBAC management permission is required. Never log
     # or read the secret value; ARM permissions are management metadata only.
@@ -68,6 +76,9 @@ def preflight(run, azure):
 
 
 def remove(run, azure):
+    if isinstance(run, CombinedStagingRun):
+        # Vault and its two grants are in the reviewed stack, not persistent.
+        return False
     changed = False
     for scope, role, identity, assignment in grants(run):
         evidence = azure.call("GET", assignment, ARM)
@@ -78,6 +89,10 @@ def remove(run, azure):
 
 
 def final_absence(run, azure):
+    if isinstance(run, CombinedStagingRun):
+        if azure.call("GET", vault(run), VAULT_VERSION) is not None:
+            raise Unavailable("disposable credential vault remains")
+        return
     connection_absent(run, azure)
     for _, _, _, assignment in grants(run):
         if azure.call("GET", assignment, ARM) is not None:

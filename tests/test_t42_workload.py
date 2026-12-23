@@ -58,3 +58,18 @@ class WorkloadTests(unittest.TestCase):
             Path(tmp, rows[0]["file"]).write_bytes(b"not reviewed")
             with self.assertRaises(ValueError):
                 reviewed_fixtures(tmp, rows)
+
+    def test_structured_trace_receipts_and_duplicates(self):
+        from itertools import count
+        numbers = count(1)
+        rows = run_queries(lambda *_: {"outcome": "ok", "trace_id": f"{next(numbers):032x}"},
+                           ["synthetic"], deadline=time.time() + 10)
+        self.assertEqual(len(rows), 304)
+        self.assertEqual(len({r["trace_id"] for r in rows}), 304)
+        duplicate = run_queries(lambda *_: {"outcome": "ok", "trace_id": "1" * 32},
+                                ["synthetic"], deadline=time.time() + 10)
+        self.assertEqual(len(duplicate), 8)
+        self.assertGreater(sum(r["outcome"] == "error" for r in duplicate), 0)
+        invalid = run_queries(lambda *_: {"outcome": "ok", "trace_id": "bad"},
+                              ["synthetic"], deadline=time.time() + 10)
+        self.assertTrue(all(r["outcome"] == "error" for r in invalid))

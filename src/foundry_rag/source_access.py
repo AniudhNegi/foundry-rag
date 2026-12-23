@@ -1,5 +1,6 @@
 """Strong point reads of server-owned collection grants and source inventory."""
 
+from .cosmos_scope import PRIMARY, database_name
 from .contracts import JobState, Modality, digest
 from .cosmos_publication import CatalogError, CosmosPublicationCatalog, _ENDPOINT, _request, cosmos_headers
 
@@ -8,15 +9,17 @@ _JOB_STATES = {state.value for state in JobState}
 
 
 class CosmosSourceAccess:
-    def __init__(self, endpoint, get_token, *, request=_request):
+    def __init__(self, endpoint, get_token, *, request=_request, database=PRIMARY):
         if not _ENDPOINT.fullmatch(endpoint):
             raise ValueError("expected an Azure Cosmos HTTPS endpoint")
         self.endpoint = endpoint.rstrip("/")
+        self.database = database_name(endpoint, database)
         self.get_token = get_token
         self.request = request
 
-    def _read(self, key):
-        url = f"{self.endpoint}/dbs/foundry-operations/colls/sources/docs/{key}"
+    def _read(self, key, *, original=False):
+        database = PRIMARY if original else self.database
+        url = f"{self.endpoint}/dbs/{database}/colls/sources/docs/{key}"
         status, row = self.request("GET", url, cosmos_headers(self.get_token, key, strong=True), None)
         if status == 404:
             return None
@@ -24,6 +27,10 @@ class CosmosSourceAccess:
                 or row.get("sourceKey") != key):
             raise CatalogError("source access record unavailable")
         return row
+
+    def _grant(self, key):
+        # Never restore historical ACLs. Recovery probes consult current grants.
+        return self._read(key, original=True) if self.database != PRIMARY else self._read(key)
 
     def _binding(self, tenant, collection, source):
         row = self._read(digest("source", tenant, source))
@@ -36,12 +43,33 @@ class CosmosSourceAccess:
 
     def _authorized(self, principal, collection, source):
         tenant, subject = principal.tenant_id, principal.object_id
-        grant = self._read(digest("reader", tenant, collection, subject))
+        grant = self._grant(digest("reader", tenant, collection, subject))
         if (not grant or grant.get("tenant") != tenant or grant.get("collection") != collection
                 or grant.get("subject") != subject or not isinstance(grant.get("policies"), list)
                 or not all(isinstance(policy, str) and policy.strip() for policy in grant["policies"])):
             return None
         binding = self._binding(tenant, collection, source)
+        if binding and self.database != PRIMARY:
+            current = self._read(digest("source", tenant, source), original=True)
+            # The recovery proof is restricted to the current synthetic Blob
+            # version. Original revocation or changed state must fail closed.
+            if (not current or collection != "synthetic-t22"
+                    or binding.get("kind") is not None
+                    or binding.get("container") != "inputs"
+                    or not isinstance(binding.get("name"), str)
+                    or not binding["name"].startswith("synthetic-t22/")
+                    or not binding["name"].endswith(".pdf")
+                    or any(current.get(k) != binding.get(k) for k in (
+                        "tenant", "collection", "source", "policy", "current_version",
+                        "account", "container", "name"))
+                    or not current.get("current_version")):
+                return None
+            original_active = CosmosPublicationCatalog(self.endpoint, tenant, source,
+                self.get_token, request=self.request).active_source()
+            if (original_active is None or original_active.modality is not Modality.PDF
+                    or original_active.version != current["current_version"]
+                    or original_active.access_policy_id != current["policy"]):
+                return None
         if binding and binding["policy"] in grant["policies"] and not (
                 binding.get("reconciled") and binding.get("current_version") is None):
             if binding.get("kind") == "github_source":
@@ -55,25 +83,31 @@ class CosmosSourceAccess:
         return None
 
     def can_upload(self, principal, collection, policy):
-        grant = self._read(digest("uploader", principal.tenant_id, collection, principal.object_id))
+        if self.database != PRIMARY:
+            return False
+        grant = self._grant(digest("uploader", principal.tenant_id, collection, principal.object_id))
         return bool(grant and grant.get("tenant") == principal.tenant_id and grant.get("collection") == collection
                     and grant.get("subject") == principal.object_id and isinstance(grant.get("policies"), list)
                     and all(isinstance(value, str) and value.strip() for value in grant["policies"])
                     and policy in grant["policies"])
 
     def can_read_policy(self, principal, collection, policy):
-        grant = self._read(digest("reader", principal.tenant_id, collection, principal.object_id))
+        grant = self._grant(digest("reader", principal.tenant_id, collection, principal.object_id))
         return bool(grant and grant.get("tenant") == principal.tenant_id and grant.get("collection") == collection
                     and grant.get("subject") == principal.object_id and isinstance(grant.get("policies"), list)
                     and all(isinstance(value, str) and value.strip() for value in grant["policies"])
                     and policy in grant["policies"])
 
     def can_read_github(self, principal, selected):
+        if self.database != PRIMARY:
+            return False
         from .repository_entitlements import RepositoryEntitlements
         return RepositoryEntitlements(self).reader(principal, selected)
 
     def can_replay(self, principal, collection, policy):
-        grant = self._read(digest("operator", principal.tenant_id, collection, principal.object_id))
+        if self.database != PRIMARY:
+            return False
+        grant = self._grant(digest("operator", principal.tenant_id, collection, principal.object_id))
         return bool(grant and grant.get("tenant") == principal.tenant_id
                     and grant.get("collection") == collection and grant.get("subject") == principal.object_id
                     and isinstance(grant.get("policies"), list)
@@ -100,6 +134,7 @@ class CosmosSourceAccess:
             return False
         row = self._authorized(principal, collection, version.source_id)
         return bool(row and row['policy'] == version.access_policy_id and
+                    (self.database == PRIMARY or (version.modality is Modality.PDF and row.get('current_version') == version.version)) and
                     (version.modality is not Modality.CODE or row.get('kind') == 'github_source'))
 
     def source_binding(self, tenant, collection, source):
@@ -109,4 +144,4 @@ class CosmosSourceAccess:
     def open_catalog(self, tenant, collection, source):
         if self._binding(tenant, collection, source) is None:
             return None
-        return CosmosPublicationCatalog(self.endpoint, tenant, source, self.get_token, request=self.request)
+        return CosmosPublicationCatalog(self.endpoint, tenant, source, self.get_token, request=self.request, database=self.database)

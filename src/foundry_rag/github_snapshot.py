@@ -6,6 +6,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, build_opener
 
+from .cosmos_scope import access_database
 from .contracts import digest, require_text
 from .github_app import GitHubDenied, GitHubUnavailable, _NoRedirect, positive_id
 from .github_webhook import branch_name
@@ -388,7 +389,7 @@ class CosmosSnapshotCatalog:
     def _transition(self, pin, phase, details=None):
         import json
         from .cosmos_publication import CatalogError, cosmos_headers
-        url = self.access.endpoint + '/dbs/foundry-operations/colls/jobs/docs/' + pin.key
+        url = self.access.endpoint + f'/dbs/{access_database(self.access)}/colls/jobs/docs/' + pin.key
         for _ in range(3):
             row = self._read(pin.key)
             if self._parse(row, pin.key) != pin:
@@ -428,6 +429,9 @@ def workflow_from_settings(settings, identity, *, clock=None):
     from .github_app import GitHubApp, VaultSecrets
     from .github_webhook import InstallationMap
     from .source_access import CosmosSourceAccess
+    from .cosmos_scope import PRIMARY, database_from_settings
+    if database_from_settings(settings) != PRIMARY:
+        raise ValueError('GitHub snapshots must not target recovery database')
     if settings.get('FOUNDRY_T27_SNAPSHOTS') != '1':
         raise ValueError('GitHub snapshots are disabled')
 

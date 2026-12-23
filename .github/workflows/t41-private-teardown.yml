@@ -37,7 +37,7 @@ jobs:
           PIN: ${{ inputs.fingerprint }}
         run: |
           set -euo pipefail
-          [[ "$PIN" =~ ^[0-9a-f]{64}$ && ${#MANIFEST} -le 30000 ]]
+          [[ "$PIN" =~ ^[0-9a-f]{64}$ && ${#MANIFEST} -le 40000 ]]
           [[ "$(gh api repos/AniudhNegi/foundry-rag/git/ref/heads/main --jq .object.sha)" = "$GITHUB_SHA" ]]
           gh api --method POST repos/AniudhNegi/foundry-rag/actions/workflows/t41-private-teardown.yml/dispatches \
             -f ref=main -f 'inputs[mode]=arm' -f "inputs[manifest]=$MANIFEST" -f "inputs[fingerprint]=$PIN"

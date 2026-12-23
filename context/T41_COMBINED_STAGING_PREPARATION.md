@@ -59,3 +59,46 @@ patched dependency directory scans with no high/critical matches on the
 updated database, and 431 local tests pass including the Blob emulator.
 The full exact-source release image and hosted CI checks must pass before
 any metered deployment. The scan policy remains fail closed.
+
+## Private load and recovery transport preparation
+
+The combined API explicitly opts into eight executing WSGI requests and eight
+queued requests, rejecting excess admission with 503; legacy deployments
+retain the serial server. Local loopback saturation and graceful recovery
+were checked. A direct TLS driver inside the reviewed private network avoids
+per-request management-plane relay overhead. Generated-only candidate corpus:
+15 PDFs (20–30 pages each, 366 total, dense synthetic text) and 15 text
+files (35–96 kB each), about 1.92 MB total. This is proposed PDF/text load
+calibration, not an approved T02 representative media/code performance profile.
+The media and code end-to-end gates remain separate.
+
+The combined-only recovery-data stage adds 12 exact resources in the same
+Cosmos account and storage account: isolated shared-throughput (400 RU/s)
+recovery database and three containers, container-scoped roles, and isolated
+derivative storage with narrow roles. The 143-resource inventory exceeds
+the previous 30,000-character workflow dispatch limit; the bounded 40,000
+limit still requires exact manifest hashing and scope validation. Include the
+extra database capacity in the cost check. The recovery API is PDF-only
+and consults current original access and publication state; ordinary workers
+reject recovery settings. Local tests cover exact job copying and revision
+management, not an actual Functions upgrade, restored Search index, or live
+rollback. No staging sign-off or metered resources created by this change.
+
+The load driver now records the actual server-generated root-query trace ID
+from the authorized combined-stage response header. Exact trace joins are
+required alongside server UTC interval and client round-trip latency; missing
+or duplicate receipts stop the campaign. No synthetic trace is accepted as
+Azure performance evidence.
+
+### Disposable combined-stage credential vault (proposed)
+
+The combined-only alternative avoids modifying the persistent project Key
+Vault entirely. It adds one run-named Standard RBAC vault and two runtime
+read grants to the existing private-link stage, with no public access, no
+shared keys or vault access policies. A secure ARM parameter imports only
+the temporary fixture App key, expiring at the bounded cutoff; no secret
+value is returned. The dedicated vault contains no other credentials and
+its deletion is part of the protected stack teardown. GitHub App/key
+revocation is independently required; soft-deleted vault metadata may
+remain for its seven-day retention. The alternative still needs exact
+owner scope approval and a fresh budget check before use.

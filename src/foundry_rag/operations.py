@@ -15,6 +15,7 @@ SCHEMA = "foundry.ops.v1"
 _ACTIVE = ContextVar("foundry_active_operation", default=None)
 _SINK = ContextVar("foundry_operations_sink", default=None)
 _CLOCK = ContextVar("foundry_monotonic", default=time.monotonic_ns)
+_QUERY_RECEIPT = ContextVar("foundry_query_receipt", default=None)
 _KINDS = {
     "queue_snapshot": {"queue_depth", "oldest_queued_ms", "dead_letters"},
     "freshness": {"freshness_ms"},
@@ -61,6 +62,17 @@ def observe_with(sink, *, monotonic=time.monotonic_ns):
         _SINK.reset(st)
 
 
+@contextmanager
+def capture_query_trace():
+    """Capture the actual root query ID within one authorized response scope."""
+    captured = []
+    mark = _QUERY_RECEIPT.set(captured)
+    try:
+        yield captured
+    finally:
+        _QUERY_RECEIPT.reset(mark)
+
+
 @dataclass
 class Observation:
     span: object
@@ -90,6 +102,7 @@ def operation(stage, *, version=None, attempt=None, trusted_parent=None):
     mark = _ACTIVE.set(observer)
     clock = _CLOCK.get()
     begin = clock()
+    begin_utc_ms = time.time_ns() // 1_000_000
     try:
         yield observer
     except Exception as error:
@@ -99,6 +112,13 @@ def operation(stage, *, version=None, attempt=None, trusted_parent=None):
         _ACTIVE.reset(mark)
         row = observer.span.finish(observer.outcome)
         row.update(schema=SCHEMA, kind="span", root_stage=observer.root_stage, duration_ms=max(0, (clock() - begin) // 1_000_000))
+        # Actual wall-clock interval for correlating concurrent query spans.
+        # Keep latency monotonic; ingestion/collector time is not request start.
+        if observer.stage == observer.root_stage == "query":
+            row.update(start_utc_ms=begin_utc_ms, end_utc_ms=time.time_ns() // 1_000_000)
+            receipt = _QUERY_RECEIPT.get()
+            if receipt is not None:
+                receipt.append(row["trace_id"])
         if observer.reason is not None:
             row["reason_code"] = observer.reason
         _emit(row)

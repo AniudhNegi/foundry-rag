@@ -7,6 +7,7 @@ import json
 import re
 from uuid import UUID
 
+from .cosmos_scope import access_database
 from .contracts import digest, require_text
 from .cosmos_publication import CatalogError, cosmos_headers, _ETAG
 from .github_app import GitHubDenied, positive_id
@@ -198,7 +199,7 @@ class GitHubOutbox:
         payload = {k: row[k] for k in _FIELDS}
         payload['phase'] = phase
         status, result = self.access.request('PUT', self.access.endpoint +
-            '/dbs/foundry-operations/colls/jobs/docs/' + row['id'], headers, json.dumps(payload).encode())
+            f'/dbs/{access_database(self.access)}/colls/jobs/docs/' + row['id'], headers, json.dumps(payload).encode())
         if status == 412:
             return False  # A parallel drain may already have acknowledged the same stable message.
         if status != 200:

@@ -6,6 +6,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import Unavailable
 from t40_teardown import StagingRun
+from t41_inventory import CombinedStagingRun
 from t41_vault_access import ARM, endpoint, grants, preflight, remove, final_absence, secret_scope, vault
 
 
@@ -54,6 +55,22 @@ class TestT41VaultAccess(unittest.TestCase):
         self.arm.records[assignment]["properties"]["scope"]=scope
         self.assertTrue(remove(self.run,self.arm))
         self.assertEqual(self.arm.deleted,[assignment])
+
+    def test_combined_vault_is_disposable_and_does_not_read_existing_vault(self):
+        start = datetime(2026, 12, 23, tzinfo=timezone.utc)
+        run = CombinedStagingRun.new("c41d23a01", start, "a" * 32, start + timedelta(hours=4))
+        arm = Arm({})
+        self.assertIn("/resourceGroups/fdrt40-c41d23a01-proof/", vault(run))
+        self.assertTrue(vault(run).endswith("/fdrt41kvc41d23a01"))
+        preflight(run, arm)
+        self.assertFalse(remove(run, arm))
+        final_absence(run, arm)
+        arm.records[vault(run)] = {"id": vault(run)}
+        with self.assertRaises(ValueError):
+            preflight(run, arm)
+        with self.assertRaises(Unavailable):
+            final_absence(run, arm)
+        self.assertEqual(arm.deleted, [])
 
     def test_connection_must_disappear_without_changing_vault(self):
         self.arm.records[vault(self.run)+"/privateEndpointConnections"]["value"]=[

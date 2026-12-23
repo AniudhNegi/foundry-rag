@@ -7,7 +7,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from t22_watchdog import fingerprint
 from t40_teardown import StagingRun
 from t41_inventory import CombinedStagingRun, inventory, reviewed
-from t41_launch_gate import ACCESS, verify_stage
+from t41_launch_gate import access_for, verify_stage
 
 
 class TestT41LaunchGate(unittest.TestCase):
@@ -41,7 +41,7 @@ class TestT41LaunchGate(unittest.TestCase):
             "environment_id":42,
             "armed":{"manifest_sha256":self.pin, "run_id":self.run.run_id, "cleanup":self.run.cleanup,
                      "expires":self.run.expires, "runner":"1234"},
-            "access":{k:{**binding,"passed":True,"receipt_sha256":"c"*64} for k in ACCESS},
+            "access":{k:{**binding,"passed":True,"receipt_sha256":"c"*64} for k in access_for(self.run)},
             "preview":{**binding,"stage":"providers","result":{"status":"Succeeded","changes":[
                 {"resourceId":r["id"],"changeType":"Create"} for r in self.manifest["stages"]["providers"]]}}
         }
@@ -67,6 +67,12 @@ class TestT41LaunchGate(unittest.TestCase):
         self.evidence["approval"].update(maximum_total_inr="2000", project_cap_inr="7000",
                                          combined_tasks=["T41", "T42", "T43"])
         self.assertEqual(self.check()["stage"], "providers")
+        receipt = self.evidence["access"].pop("disposable_vault_scope_approved")
+        self.evidence["access"]["external_vault_connection_cleanup_armed"] = receipt
+        with self.assertRaisesRegex(ValueError, "temporary access"):
+            self.check()
+        del self.evidence["access"]["external_vault_connection_cleanup_armed"]
+        self.evidence["access"]["disposable_vault_scope_approved"] = receipt
         self.evidence["approval"]["maximum_total_inr"] = "2001"
         with self.assertRaisesRegex(ValueError, "combined scope"):
             self.check()

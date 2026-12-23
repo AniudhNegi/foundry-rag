@@ -3,6 +3,7 @@
 from collections import defaultdict
 from dataclasses import dataclass
 
+from .cosmos_scope import access_database
 from .code_snapshot import CodeSnapshot, load_code_snapshot
 from .contracts import Modality, SourceState, SourceVersion, digest
 from .cosmos_publication import CatalogError, CosmosPublicationCatalog
@@ -181,7 +182,7 @@ class GitReconciler:
 
 def cosmos_catalog_for(access):
     return lambda pin: CosmosPublicationCatalog(access.endpoint, pin.tenant, pin.source_id,
-                                                 access.get_token, request=access.request)
+                                                 access.get_token, request=access.request, database=access_database(access))
 
 
 def connect_source_binding(access, pin):

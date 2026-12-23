@@ -4,6 +4,7 @@ import json
 import re
 from itertools import islice
 
+from .cosmos_scope import PRIMARY, access_database, database_name
 from .contracts import digest, SourceState
 from .blob_ingress import source_id, ingestion_job_id
 from .cosmos_publication import CatalogError, cosmos_headers, _ETAG, _ENDPOINT
@@ -34,7 +35,7 @@ class FailureJournal:
         self.published = published
 
     def _url(self, key=None):
-        return self.access.endpoint + "/dbs/foundry-operations/colls/jobs/docs" + ("/" + key if key else "")
+        return self.access.endpoint + f"/dbs/{access_database(self.access)}/colls/jobs/docs" + ("/" + key if key else "")
 
     def _headers(self, partition, strong=False):
         return cosmos_headers(self.access.get_token, partition, strong=strong)
@@ -151,7 +152,7 @@ class FailureJournal:
 class FailureQuery:
     """Use the native SDK for cross-partition ordering and continuation handling."""
 
-    def __init__(self, endpoint, credential, *, client_factory=None):
+    def __init__(self, endpoint, credential, *, client_factory=None, database=PRIMARY):
         if not _ENDPOINT.fullmatch(endpoint):
             raise ValueError("expected Azure Cosmos endpoint")
         if client_factory is None:
@@ -159,7 +160,7 @@ class FailureQuery:
             client_factory = CosmosClient
         self.client = client_factory(endpoint, credential=credential, consistency_level="Strong",
                                      connection_timeout=10, read_timeout=10, retry_total=2)
-        self.container = self.client.get_database_client("foundry-operations").get_container_client("jobs")
+        self.container = self.client.get_database_client(database_name(endpoint, database)).get_container_client("jobs")
 
     def __call__(self, query, partition):
         options = {"query": query, "max_item_count": 20}

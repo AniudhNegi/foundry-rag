@@ -65,6 +65,23 @@ STAGES = {
 }
 
 
+RECOVERY_STAGE_TYPES = {
+    "Microsoft.DocumentDB/databaseAccounts/sqlDatabases",
+    "Microsoft.DocumentDB/databaseAccounts/sqlDatabases/containers",
+    "Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments",
+    "Microsoft.Storage/storageAccounts/blobServices/containers",
+    "Microsoft.Authorization/roleAssignments",
+}
+
+
+def stage_types_for(run):
+    if isinstance(run, CombinedStagingRun):
+        return {**STAGES, "github-network": STAGES["github-network"] | {
+            "Microsoft.KeyVault/vaults", "Microsoft.Authorization/roleAssignments"},
+            "recovery-data": RECOVERY_STAGE_TYPES}
+    return STAGES
+
+
 def additions(run):
     prefix = run.stack
     group = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}"
@@ -97,6 +114,10 @@ def additions(run):
         add(providers, base + "/virtualNetworkLinks/" + prefix, "2020-06-01")
     for label in ("speech", "ocr", "vi"):
         endpoint(providers, label)
+    if isinstance(run, CombinedStagingRun):
+        vault = add(github_network, "Microsoft.KeyVault/vaults/fdrt41kv" + run.run_id, "2023-07-01")
+        for identity in (api, worker):
+            role(github_network, vault, identity, "4633458b-17de-408a-b874-0445c86b69e6")
     endpoint(github_network, "github-vault")
     vault_dns = add(github_network, "Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net", "2020-06-01")
     add(github_network, vault_dns + "/virtualNetworkLinks/" + prefix, "2020-06-01")
@@ -112,7 +133,22 @@ def additions(run):
     snapshot = add(access, store + "/blobServices/default/containers/snapshots", "2023-05-01")
     role(access, snapshot, worker, blob_w)
     add(access, f"Microsoft.App/jobs/{prefix}-git-fixture", "2025-01-01")
-    return {"providers": providers, "github-network": github_network, "access": access}
+    result = {"providers": providers, "github-network": github_network, "access": access}
+    if isinstance(run, CombinedStagingRun):
+        recovery = []
+        database_name = "foundry-recovery-" + run.run_id
+        database = add(recovery, cosmos + "/sqlDatabases/" + database_name, "2024-05-15")
+        for name in ("sources", "jobs", "publication"):
+            add(recovery, database + "/containers/" + name, "2024-05-15")
+        for name, identity in (("sources", api), ("publication", api), ("sources", worker),
+                               ("jobs", worker), ("publication", worker)):
+            add(recovery, cosmos + "/sqlRoleAssignments/" + guid(cosmos, database_name, name, identity),
+                "2024-05-15")
+        derived = add(recovery, store + "/blobServices/default/containers/derived-t43", "2023-05-01")
+        role(recovery, derived, worker, blob_w)
+        role(recovery, derived, api, "2a2b9908-6ea1-4ae2-8e65-a410df84e7d1")
+        result["recovery-data"] = recovery
+    return result
 
 
 def inventory(run, sender_principal):
@@ -120,14 +156,15 @@ def inventory(run, sender_principal):
     base = t40_inventory(run, sender_principal,
                          validate_manifest=lambda m, pin: t40_reviewed(m, pin, run_type=kind))["stages"]
     base.update(additions(run))
-    result = {"run": asdict(run), "stages": {stage: base[stage] for stage in STAGES}}
+    result = {"run": asdict(run), "stages": {stage: base[stage] for stage in stage_types_for(run)}}
     reviewed(result, fingerprint(result))
     return result
 
 
 def reviewed(manifest, pin):
     kind = run_type_for(manifest.get("run", {}).get("run_id"))
-    run, stages = t40_reviewed(manifest, pin, stage_types=STAGES, max_resources=160, run_type=kind)
+    run_record = kind.from_record(manifest["run"])
+    run, stages = t40_reviewed(manifest, pin, stage_types=stage_types_for(run_record), max_resources=180 if isinstance(run_record, CombinedStagingRun) else 160, run_type=kind)
     if utc(run.expires) - utc(run.cleanup) < timedelta(minutes=90):
         raise ValueError("T41 requires at least 90 minutes of independent teardown")
     for stage, exact in additions(run).items():

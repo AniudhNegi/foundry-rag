@@ -10,6 +10,7 @@ from uuid import uuid4
 from azure.core.exceptions import AzureError
 from azure.storage.blob import BlobSasPermissions, generate_blob_sas
 
+from .cosmos_scope import access_database
 from .contracts import JobState, digest, require_text
 from .cosmos_publication import CatalogError, cosmos_headers
 from .entra_api import Unauthorized, guid
@@ -230,7 +231,7 @@ class CosmosIngressStore:
         self.access = access
 
     def create(self, container, row):
-        url = f"{self.access.endpoint}/dbs/foundry-operations/colls/{container}/docs"
+        url = f"{self.access.endpoint}/dbs/{access_database(self.access)}/colls/{container}/docs"
         partition = row["sourceKey"]
         headers = cosmos_headers(self.access.get_token, partition, strong=False)
         headers["Content-Type"] = "application/json"
@@ -250,7 +251,7 @@ class CosmosIngressStore:
         if any(not isinstance(value, str) or not re.fullmatch(r"[a-f0-9]{64}", value)
                for value in (partition, job_id)):
             raise ValueError("invalid ingestion job reference")
-        url = f"{self.access.endpoint}/dbs/foundry-operations/colls/jobs/docs/{job_id}"
+        url = f"{self.access.endpoint}/dbs/{access_database(self.access)}/colls/jobs/docs/{job_id}"
         headers = cosmos_headers(self.access.get_token, partition, strong=True)
         status, row = self.access.request("GET", url, headers, None)
         if status == 404:
