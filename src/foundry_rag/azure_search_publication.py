@@ -5,7 +5,7 @@ import json
 from time import sleep
 
 from .azure_search import SearchError, _SearchClient, _post_json
-from .contracts import Chunk, SourceState, SourceVersion
+from .contracts import Chunk, Modality, SourceState, SourceVersion
 from .publication import publish
 from .retrieval import odata
 
@@ -115,7 +115,7 @@ class AzureSearchPublisher(_SearchClient):
     """Use an ingestion identity, a leased staged version and an atomic publication store."""
 
     def __init__(self, config, get_token, *, post_json=_post_json,
-                 visibility_delays=(), visibility_wait=sleep):
+                 visibility_delays=None, visibility_wait=sleep):
         super().__init__(config, get_token, post_json=post_json)
         self.visibility_delays = visibility_delays
         self.visibility_wait = visibility_wait
@@ -129,8 +129,13 @@ class AzureSearchPublisher(_SearchClient):
         if not all(isinstance(chunk, Chunk) for chunk in chunks):
             raise ValueError("Search publication requires valid chunks")
         index = _VersionIndex(self._request, self.config, source, chunks, getattr(self, "reconciled", False))
+        # Explicit reviewed recovery schedule takes precedence. Only code uses
+        # the bounded default polling schedule; all other defaults are immediate.
+        delays = self.visibility_delays
+        if delays is None:
+            delays = (1, 2, 4, 8) if source.modality is Modality.CODE else ()
         return publish(source, chunks, dimensions=self.config.dimensions,
                        embedding_version=self.config.embedding_version, batch_size=batch_size,
                        embed=embed, index=index, publication=publication,
-                       expected_revision=expected_revision, visibility_delays=self.visibility_delays,
+                       expected_revision=expected_revision, visibility_delays=delays,
                        visibility_wait=self.visibility_wait)

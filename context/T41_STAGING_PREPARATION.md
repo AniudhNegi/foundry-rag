@@ -136,6 +136,26 @@ preview span has no version binding. The authenticated response and active
 publication establish the version and the isolated log slice ties the span to
 the exact request. Ambiguous or incomplete logs leave the check open.
 Generation-boundary evidence is still required for restricted context.
+If an approved Git snapshot execution exits with `PublicationNotVisible`,
+first verify that the execution is terminal and no other worker can publish
+that source concurrently. Strong-read the same browser-reserved job and its
+staged snapshot, confirm the exact commit and enrollment epoch are still
+current and authorized, and verify the exact desired/staged publication and
+existing active pointer. Read the complete Search manifest for the staged
+version and compare IDs, metadata, policy, model version and content with
+the pinned snapshot. A matching active version requires only readback. An
+unexpected row, a mismatch, a changed pointer or an unresolved partial view
+requires investigation. Never force the Cosmos pointer or reserve a new job
+to get past the guard.
+
+If Search eventually shows the complete matching manifest and the approved
+timing and scope allow, one rerun of the same logical job can reuse the
+attached Blob snapshot and skip Search upserts for already verified rows.
+The frozen runtime still checks GitHub head and enrollment and commits with
+the normal publication fence. The offline code fix adds four bounded
+read-only visibility checks after the initial verification for code sources.
+It neither re-embeds nor resubmits rows during those checks. A persistent
+visibility miss or changed publication fence still blocks activation.
 
 
 ## Exact synthetic seed and project vault connectivity

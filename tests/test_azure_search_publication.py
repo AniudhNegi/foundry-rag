@@ -1,7 +1,7 @@
 """Replay and fail-closed tests for the worker-side Azure Search protocol."""
 
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from foundry_rag.azure_search import SearchConfig, SearchError
 from foundry_rag.azure_search_publication import AzureSearchPublisher
@@ -152,3 +152,38 @@ class AzureSearchPublicationTests(unittest.TestCase):
         self.assertEqual(len(tokens), 5)  # baseline + 2 writes + read + guarded retry
         self.assertEqual(self.write_ids, [c.key for c in self.chunks])
         self.assertEqual(self.active, "v1")
+    def test_code_visibility_wait_is_read_only_and_keeps_the_publication_cas(self):
+        self.source = SourceVersion("tenant", "source", "a" * 40, "acl", Modality.CODE)
+        self.chunks = [Chunk(Citation(self.source, path="fixture.py", commit=self.source.version,
+                                      line_start=1, line_end=1), 1, "fixture", "ex", "ch")]
+        key = self.chunks[0].key
+        for mode in ("visible", "stale", "never-visible", "mismatch"):
+            with self.subTest(mode=mode):
+                self.active, self.rows, self.write_ids, self.read_skips = "v1", {}, [], []
+
+                def read_view(url, body, token, timeout):
+                    page = self.post(url, body, token, timeout)
+                    if "/search.post.search?" in url:
+                        if mode == "never-visible" or len(self.read_skips) == 2:
+                            return {"value": []}
+                        if mode == "mismatch" and len(self.read_skips) == 3:
+                            page["value"][0]["access_policy_id"] = "wrong"
+                    return page
+
+                def wait(_):
+                    if mode == "stale":
+                        self.active = "concurrent"
+
+                self.search.post_json = read_view
+                sleeper = Mock(side_effect=wait)
+                self.search.visibility_wait = sleeper
+                if mode == "visible":
+                    self.assertEqual(self.run_publish(), {key})
+                    self.assertEqual(self.active, self.source.version)
+                else:
+                    with self.assertRaises((PublicationError, SearchError)):
+                        self.run_publish()
+                    self.assertEqual(self.active, "concurrent" if mode == "stale" else "v1")
+                self.assertEqual([c.args[0] for c in sleeper.call_args_list],
+                                 [1, 2, 4, 8] if mode == "never-visible" else [1])
+                self.assertEqual(self.write_ids, [key])
