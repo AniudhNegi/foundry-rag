@@ -98,6 +98,35 @@ class PrivateTransportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 execute_reviewed({}, (), "not-used", execute=False, directory=tmp)
 
+    def test_current_profile_enforces_100_minute_cleanup_before_marker_or_network(self):
+        from unittest.mock import Mock, patch
+        from foundry_rag.t42_private_transport import execute_reviewed
+        now = 1_800_000_000
+        expiry = datetime.fromtimestamp(now + 115 * 60, timezone.utc).isoformat()
+        target = {"tags": {"expiresUtc": expiry}}
+        plan = {"run": "c41fabcde", "host": "not-used", "target": target,
+                "fixture_pin": "a" * 64, "cases": [], "start_not_before_ms": now * 1000,
+                "deadline_ms": (now + 20 * 60) * 1000, "commit": "b" * 40,
+                "ready_pin": "c" * 64}
+        connection = Mock()
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch("foundry_rag.t42_private_transport.PrivateTransport",
+                       side_effect=ValueError("transport reached")) as transport:
+                with self.assertRaisesRegex(ValueError, "100-minute cleanup margin"):
+                    execute_reviewed(plan, (), "not-used", execute=True, directory=tmp,
+                                     now=now, connection=connection)
+                transport.assert_not_called()
+                # Exactly 100 minutes remains permitted, and old c41 retains 90.
+                with self.assertRaisesRegex(ValueError, "transport reached"):
+                    execute_reviewed(dict(plan, deadline_ms=(now + 15 * 60) * 1000),
+                                     (), "not-used", execute=True, directory=tmp,
+                                     now=now, connection=connection)
+                with self.assertRaisesRegex(ValueError, "transport reached"):
+                    execute_reviewed(dict(plan, run="c41abcdef"), (), "not-used",
+                                     execute=True, directory=tmp, now=now, connection=connection)
+            connection.assert_not_called()
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
     def test_current_five_profile_accepts_exact_generated_set_and_preserves_legacy(self):
         from foundry_rag.t42_private_transport import guard_current_load_profile
         from hashlib import sha256

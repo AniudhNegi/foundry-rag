@@ -202,8 +202,14 @@ def execute_reviewed(plan, fixtures, token, *, execute, directory, now=None, clo
         raise ValueError("exact approved run with bounded readiness and cutoff required")
     expiry = datetime.fromisoformat(plan["target"]["tags"]["expiresUtc"]).timestamp()
     deadline = plan["deadline_ms"] / 1000
-    if deadline > expiry - 90 * 60:
-        raise ValueError("cutoff must preserve 90-minute cleanup margin")
+    # The current five-input acceptance plan reserves ten extra minutes for
+    # the independently armed teardown. Historical c41 profiles retain 90.
+    run = plan["run"]
+    if not isinstance(run, str):
+        raise ValueError("valid run identity required")
+    cleanup_minutes = 100 if run.startswith("c41f") else 90
+    if deadline > expiry - cleanup_minutes * 60:
+        raise ValueError(f"cutoff must preserve {cleanup_minutes}-minute cleanup margin")
     path = Path(directory)
     if path.is_symlink() or not path.is_dir() or S_IMODE(path.stat().st_mode) & 0o077:
         raise ValueError("owner-only receipts directory required")
