@@ -33,6 +33,18 @@
 - **Goal:** Make the user-facing experience polished, responsive and intuitive for source upload, ingestion progress, queries, citations/previews, authorization feedback and errors.
 - **Acceptance:** Review existing UI work (including preserved local design edits) and define user flows; support only enabled input types, provide accessible keyboard/navigation and loading/error states, and verify end-to-end flows on desktop and mobile. Preserve security controls and source-version citations.
 
+## BL-006 — LLM-as-judge for offline and staging evaluation
+
+- **Status:** Backlog; schedule after current-release acceptance.
+- **Goal:** Evaluate representative RAG answers using a separate judge model and calibrated rubrics for correctness, completeness, answer relevance, faithfulness, citation validity, and abstention. Existing deterministic and required semantic-review release gates remain in force for the current release.
+- **Acceptance:** Compare the judge with human-labelled examples; record model and rubric versions, evidence fingerprints, per-dimension scores, disagreement and failure cases, latency and cost. Blind the judge to the generating models identity where practical, treat retrieved content as untrusted data, and avoid sharing private or unauthorized evidence. Do not treat judge scores as ground truth or replace existing access/citation checks.
+
+## BL-007 — Runtime post-generation answer verification
+
+- **Status:** Backlog; schedule after current-release acceptance.
+- **Goal:** Verify the generated answer against the original query and authorized retrieved evidence before returning it. Check factual support, completeness, relevance, faithfulness, and citation accuracy.
+- **Acceptance:** Use bounded verification with structured verdicts; if unsupported or incomplete, allow a limited evidence-grounded repair or abstain. Fail closed on access/citation errors; never let the verifier bypass data permissions. Measure added latency, token usage, failure handling and judge agreement; support configurable risk-based verification and ceilings. Test prompt injection, conflicting evidence, partial and hallucinated answers, and unavailable verifier behavior.
+
 ## Planning estimates (2026-12-23)
 
 These are approximate engineering effort ranges for future work after the current release, including implementation, review and local regression testing. They are not scheduled commitments. Azure provisioning, approval delays, provider-side waits and hosted acceptance are separate and require fresh scope/cost approval.
@@ -44,4 +56,6 @@ These are approximate engineering effort ranges for future work after the curren
 | BL-003 — Semantic caching | 12–18 hours | Measure hit rate, quality, latency and cost; hosted validation only after approval. Tenant and ACL isolation are mandatory. |
 | BL-004 — CD via private ACR | 8–12 hours | Approve exact deployment environments, credentials and budget. Allow a separately approved rollout/rollback rehearsal. |
 | BL-005 — UI improvements | 8–16 hours | Define screens and review existing local design changes; validate desktop/mobile and accessibility. Larger redesign would require re-estimation. |
-| **Total local engineering effort** | **42–68 hours** | Excludes approval, hosted tests and production rollout. Independent tracks may overlap in calendar time. |
+| BL-006 — Offline/staging LLM-as-judge | 8–12 hours | Calibrate against labelled examples; hosted evaluation and costs separately approved. |
+| BL-007 — Runtime answer verification | 12–20 hours | Depends on calibrated rubrics; benchmark retries, latency, cost and failure behavior before hosted rollout. |
+| **Total local engineering effort** | **62–100 hours** | Excludes approval, hosted tests and production rollout. Independent tracks may overlap in calendar time. |
