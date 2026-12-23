@@ -18,12 +18,13 @@ from foundry_rag.azure_blob import AzureBlob
 from foundry_rag.azure_blob_writer import AzureBlobWriter
 from foundry_rag.azure_search import AzureSearch, SearchConfig
 from foundry_rag.azure_search_publication import AzureSearchPublisher
-from foundry_rag.contracts import Chunk, Citation, Modality, SourceVersion
+from foundry_rag.contracts import Chunk, Citation, Modality, SourceVersion, digest
 from foundry_rag.cosmos_publication import CosmosPublicationCatalog
 from foundry_rag.document_flow import ingest_document
 from foundry_rag.entra_api import EntraAccessTokens, document_app
 from foundry_rag.operations import observe_with
 from test_cosmos_publication import FakeCosmos
+from test_t41_verify_smoke import preview_trace, successful_tree
 
 
 TENANT = "11111111-1111-1111-1111-111111111111"
@@ -134,7 +135,9 @@ class T41MultimodalTests(TestCase):
         models = SimpleNamespace(config=config, embed=lambda parts: [[.1, .2] for _ in parts], choose_quotes=quotes)
         app = document_app(self.tokens, allowed=lambda principal, *_: principal.object_id == OWNER and enabled["read"],
                            load_status=lambda *_: "ready", open_catalog=lambda *_: catalog,
-                           can_read=lambda *_: enabled["read"], search=search, blob=blob, models=models)
+                           can_read=lambda *_: enabled["read"], search=search, blob=blob, models=models,
+                           reranker=SimpleNamespace(rank=lambda _, chunks, __: [SimpleNamespace(chunk=c) for c in chunks]),
+                           trace_receipts=True)
         base = f"/v1/collections/fixtures/sources/{source.source_id}"
 
         def request(path, data=None, caller=OWNER):
@@ -154,11 +157,21 @@ class T41MultimodalTests(TestCase):
             self.assertEqual(request(base + "/status")[0][0], "200 OK")
             status, payload = request(base + "/answer", {"question": "What is the fixture value?"})
             self.assertEqual(status[0], "200 OK")
+            self.assertIsNotNone(successful_tree(traces, "query", digest("operator-query", TENANT, source.source_id),
+                                                {"query", "retrieve", "embed", "rerank", "generate"},
+                                                receipt=status[1]["X-Foundry-Query-Trace"]))
+            self.assertIsNotNone(successful_tree(traces, "publish", source.key, {"publish", "embed", "index"}))
             claim, = json.loads(payload)["claims"]
             self.assertEqual((claim["quote"], claim["version"], claim["locator"]),
                              (chunk.text, source.version, fields))
             status, payload = request(claim["citation_url"])
             self.assertEqual(status[0], "200 OK")
+            preview_span = traces[-1]
+            self.assertEqual(preview_span["stage"], "preview")
+            observation = dict(stream="local", method="GET", path=claim["citation_url"], status=200,
+                               isolated_complete_slice=True, start_utc_ms=1, end_utc_ms=4, access_utc_ms=3)
+            self.assertEqual(preview_trace([{**preview_span, "stream": "local", "observed_utc_ms": 2}],
+                                           observation, claim["citation_url"]), preview_span["trace_id"])
             preview = json.loads(payload)
             self.assertEqual((preview["version"], preview["locator"]), (source.version, fields))
             audio = None

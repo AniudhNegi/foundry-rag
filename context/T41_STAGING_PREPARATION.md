@@ -116,6 +116,27 @@ Azure fault injection is distinct from a naturally occurring provider error.
 This validator checks supplied evidence structure; the operator must obtain
 authentic readbacks. Neither it nor an offline unit test is live acceptance.
 
+For the frozen combined runtime, keep the original span IDs and keys. Supply
+`active_publication` from the authorized catalog read with `version`,
+`version_key` and `evidence_ids`. The cited ID must be in that manifest.
+Supply `query_trace_id` from the authenticated direct API response's
+`X-Foundry-Query-Trace` header. Keep the publication and query span trees
+with their original `root_stage`, `parent_span_id`, `span_id` and outcomes.
+The query tree binds the tenant and source, while the publication tree binds
+the immutable source version.
+
+For each citation JSON GET, observe one request in isolation before opening any
+audio media URL. Record a `preview_readback` with method, path, status, exact
+replica log stream, request window (`start_utc_ms`, `end_utc_ms`), and matching
+server access log time (`access_utc_ms`). Set `isolated_complete_slice` only
+after verifying the complete stream slice contains exactly one preview span
+and the matching successful access line. Include the original preview span
+with that `stream` and collector timestamp as `observed_utc_ms`. The frozen
+preview span has no version binding. The authenticated response and active
+publication establish the version and the isolated log slice ties the span to
+the exact request. Ambiguous or incomplete logs leave the check open.
+Generation-boundary evidence is still required for restricted context.
+
 
 ## Exact synthetic seed and project vault connectivity
 

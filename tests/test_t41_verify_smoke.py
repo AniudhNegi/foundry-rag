@@ -1,11 +1,12 @@
-"""Validate receipt structure with fake rows; these are not live results."""
+"""Validate synthetic receipts using spans emitted by the frozen runtime."""
 from pathlib import Path
 import sys
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from foundry_rag.contracts import digest
-from t41_verify_smoke import FAULTS, FORMAT, MARKERS, verify
+from foundry_rag.operations import capture_query_trace, observe_with, operation
+from t41_verify_smoke import FAULTS, FORMAT, MARKERS, preview_trace, successful_tree, verify
 
 
 class T41ReceiptTests(unittest.TestCase):
@@ -26,6 +27,23 @@ class T41ReceiptTests(unittest.TestCase):
             version = "d"*40 if modality == "code" else "fixture-v1"
             tenant = "fixture-tenant"
             url = f"/v1/collections/synthetic-t22/sources/{source}/citations/" + "e"*64
+            version_key = digest(tenant, source, version)
+            traces = []
+            with observe_with(traces.append), capture_query_trace() as query_receipt:
+                with operation("publish", version=version_key):
+                    with operation("index"), operation("embed"):
+                        pass
+                with operation("query", version=digest("operator-query", tenant, source)):
+                    with operation("retrieve"), operation("embed"):
+                        pass
+                    with operation("rerank"):
+                        pass
+                    with operation("generate"):
+                        pass
+                with operation("preview"):
+                    pass
+            traces[-1].update(stream="fixture-replica", observed_utc_ms=12)
+            query_trace_id, = query_receipt
             row = dict(modality=modality,source_id=source,source_version=version,tenant=tenant,
                        input_pin="d"*40 if modality=="code" else "c"*64,
                        evidence_kind="authenticated-live-readback",ready=True,
@@ -34,9 +52,11 @@ class T41ReceiptTests(unittest.TestCase):
                        restricted_model_context_absent=True,preview_path=url,
                        claim={"version":version,"locator":locator,"citation_url":url,"quote":MARKERS[modality]},
                        preview={"version":version,"locator":locator,"text":MARKERS[modality]},
-                       traces=[dict(stage=s,version_key=digest(tenant,source,version),
-                                    outcome="ok",trace_id="1"*32) for s in
-                               ("publish","embed","index","query","retrieve","rerank","generate","preview")])
+                       active_publication={"version": version, "version_key": version_key, "evidence_ids": ["e"*64]},
+                       query_trace_id=query_trace_id, traces=traces,
+                       preview_readback={"stream": "fixture-replica", "method": "GET", "path": url, "status": 200,
+                                         "isolated_complete_slice": True, "start_utc_ms": 10,
+                                         "end_utc_ms": 20, "access_utc_ms": 13})
             if modality=="audio":
                 row["preview"].pop("text")
                 row["preview"]["media_url"]=url+"/media"
@@ -65,3 +85,50 @@ class T41ReceiptTests(unittest.TestCase):
         self.setUp()
         del self.body["faults"]["duplicate_delivery"]
         with self.assertRaises(ValueError): self.check()
+
+    def test_rejects_inactive_citation_and_missing_access_proof(self):
+        for field, value in (("outside_reader_http", 200), ("restricted_model_context_absent", None),
+                             ("revoked_preview_http", 200), ("revoked_audio_http", 200)):
+            with self.subTest(field=field):
+                self.setUp()
+                row = next(r for r in self.body["modalities"] if r["modality"] == "audio")
+                row[field] = value
+                with self.assertRaises(ValueError):
+                    self.check()
+        self.setUp()
+        self.body["modalities"][0]["active_publication"]["evidence_ids"] = ["f"*64]
+        with self.assertRaisesRegex(ValueError, "absent from active publication"):
+            self.check()
+
+    def test_rejects_missing_foreign_or_unlinked_query(self):
+        for action in ("missing", "foreign", "unlink", "no-rerank", "wrong-version"):
+            with self.subTest(action=action):
+                self.setUp()
+                first, second, *_ = self.body["modalities"]
+                if action == "missing":
+                    del first["query_trace_id"]
+                elif action == "foreign":
+                    first["query_trace_id"] = second["query_trace_id"]
+                    first["traces"].extend(second["traces"])
+                elif action == "unlink":
+                    next(t for t in first["traces"] if t["stage"] == "generate")["parent_span_id"] = "a"*16
+                elif action == "no-rerank":
+                    first["traces"] = [t for t in first["traces"] if t["stage"] != "rerank"]
+                else:
+                    next(t for t in first["traces"] if t["stage"] == "publish")["version_key"] = "f"*64
+                with self.assertRaises(ValueError):
+                    self.check()
+
+    def test_rejects_ambiguous_or_wrong_preview(self):
+        for field, value in (("path", "/other"), ("stream", "another-replica"),
+                             ("access_utc_ms", 11), ("isolated_complete_slice", False)):
+            with self.subTest(field=field):
+                self.setUp()
+                self.body["modalities"][0]["preview_readback"][field] = value
+                with self.assertRaises(ValueError):
+                    self.check()
+        self.setUp()
+        traces = self.body["modalities"][0]["traces"]
+        traces.append({**traces[-1], "outcome": "denied", "trace_id": "7"*32})
+        with self.assertRaisesRegex(ValueError, "ambiguous"):
+            self.check()

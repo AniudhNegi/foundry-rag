@@ -9,6 +9,7 @@ from foundry_rag.contracts import digest
 
 HEX = re.compile(r"[a-f0-9]{64}")
 TRACE = re.compile(r"[a-f0-9]{32}")
+SPAN = re.compile(r"[a-f0-9]{16}")
 MODALITIES = {"pdf", "text", "code", "image", "audio", "video"}
 MARKERS = {"pdf": "1.29", "text": "cobalt 42", "code": "417",
            "image": "orchid 73", "audio": "copper lantern", "video": "amber 61"}
@@ -26,6 +27,63 @@ FAULTS = {
 
 def trace_ok(trace):
     return isinstance(trace, str) and TRACE.fullmatch(trace) and int(trace, 16) != 0
+
+
+def span_ok(span):
+    return isinstance(span, str) and SPAN.fullmatch(span) and int(span, 16) != 0
+
+
+def successful_tree(traces, root_stage, version_key, required, *, receipt=None):
+    roots = [t for t in traces if t.get("stage") == root_stage and t.get("root_stage") == root_stage
+             and t.get("version_key") == version_key and t.get("outcome") == "ok"
+             and (receipt is None or t.get("trace_id") == receipt)]
+    for root in roots:
+        trace_id = root.get("trace_id")
+        if not trace_ok(trace_id):
+            continue
+        lane = [t for t in traces if t.get("trace_id") == trace_id and t.get("root_stage") == root_stage]
+        if any(not span_ok(t.get("span_id")) for t in lane):
+            continue
+        by_span = {t["span_id"]: t for t in lane}
+        if len(by_span) != len(lane):
+            continue
+        def linked(row):
+            seen = set()
+            while row is not root:
+                if row is None or row["span_id"] in seen:
+                    return False
+                seen.add(row["span_id"])
+                row = by_span.get(row.get("parent_span_id"))
+            return True
+        stages = {t["stage"] for t in lane if t.get("version_key") == version_key
+                  and t.get("outcome") == "ok" and linked(t)}
+        if required <= stages:
+            return trace_id
+    return None
+
+
+def preview_trace(traces, observation, path):
+    # The frozen API emits no preview response trace header. Correlate an
+    # isolated request using its access log and complete same-replica span slice.
+    stream = observation.get("stream")
+    start, end, access = (observation.get(k) for k in ("start_utc_ms", "end_utc_ms", "access_utc_ms"))
+    if (not isinstance(stream, str) or not stream or observation.get("method") != "GET"
+            or observation.get("path") != path or observation.get("status") != 200
+            or observation.get("isolated_complete_slice") is not True
+            or not all(type(n) is int for n in (start, end, access))
+            or not 0 < start < end or not start <= access <= end):
+        return None
+    candidates = [t for t in traces if t.get("stream") == stream and t.get("stage") == "preview"
+                  and type(t.get("observed_utc_ms")) is int and start <= t["observed_utc_ms"] <= end]
+    if len(candidates) != 1:
+        return None
+    candidate, = candidates
+    if (candidate.get("root_stage") == "preview" and candidate.get("outcome") == "ok"
+            and candidate.get("version_key") == digest("ops:unbound")
+            and candidate.get("parent_span_id") is None and span_ok(candidate.get("span_id"))
+            and trace_ok(candidate.get("trace_id")) and candidate["observed_utc_ms"] <= access):
+        return candidate["trace_id"]
+    return None
 
 
 def locator_ok(modality, loc, git_sha):
@@ -63,6 +121,7 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
     rows = record.get("modalities", [])
     if len(rows) != len(MODALITIES) or {r["modality"] for r in rows} != MODALITIES:
         raise ValueError("all six modality receipts are required")
+    observed = set()
     for row in rows:
         modality = row["modality"]
         source, version, tenant = (row.get(k, "") for k in ("source_id", "source_version", "tenant"))
@@ -90,10 +149,23 @@ def verify(record, *, run, manifest_pin, fixture_pin, fixture_hashes, git_sha):
                                     or row.get("audio_preview_verified") is not True or preview.get("media_url") != url + "/media"):
             raise ValueError("playable audio preview not verified")
         version_key = digest(tenant, source, version)
-        stages = {t.get("stage") for t in row.get("traces", [])
-                  if t.get("version_key") == version_key and t.get("outcome") == "ok" and trace_ok(t.get("trace_id"))}
-        if not {"publish", "embed", "index", "query", "retrieve", "rerank", "generate", "preview"} <= stages:
-            raise ValueError("missing exact-version stage traces: " + modality)
+        active = row.get("active_publication") or {}
+        ids = active.get("evidence_ids")
+        if (active.get("version_key") != version_key or active.get("version") != version
+                or not isinstance(ids, list) or not all(isinstance(i, str) and HEX.fullmatch(i) for i in ids)
+                or url[len(scope):] not in ids):
+            raise ValueError("citation absent from active publication: " + modality)
+        traces = row.get("traces", [])
+        query_receipt = row.get("query_trace_id")
+        if not trace_ok(query_receipt):
+            raise ValueError("missing authenticated query response trace: " + modality)
+        joined = [successful_tree(traces, "publish", version_key, {"publish", "embed", "index"}),
+                  successful_tree(traces, "query", digest("operator-query", tenant, source),
+                                  {"query", "embed", "retrieve", "rerank", "generate"}, receipt=query_receipt),
+                  preview_trace(traces, row.get("preview_readback") or {}, url)]
+        if not all(joined) or len(set(joined)) != 3 or observed.intersection(joined):
+            raise ValueError("missing, ambiguous or reused runtime trace join: " + modality)
+        observed.update(joined)
     fault_rows = record.get("faults", {})
     if set(fault_rows) != set(FAULTS):
         raise ValueError("all staged fault and replay receipts are required")
