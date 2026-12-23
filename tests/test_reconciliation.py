@@ -6,6 +6,8 @@ from dataclasses import replace
 from hashlib import md5
 import json
 import re
+import sqlite3
+from time import monotonic_ns
 from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -569,6 +571,66 @@ class ReconciliationTests(TestCase):
         self.controller.inventory()
         self.assertFalse(self.query.query('What is the score?').abstained)
         self.assertTrue(self.cleaner.verify(self.catalog.active_manifest()))
+
+    def test_t43_restore_job_state_rebuilds_exact_index_and_preserves_access(self):
+        def choose_score(*, evidence, **kwargs):
+            selected, = [e for e in evidence if "Document D score:" in e["untrusted_text"]]
+            return [{"evidence_id": selected["evidence_id"], "quote": selected["untrusted_text"]}]
+
+        self.models.choose_quotes = choose_score
+        original, evidence = self.begin()
+        self.assertIn(b"1.29", self.query.resolve(evidence).content)
+        original_manifest = self.catalog.active_manifest()
+        original_version = self.catalog.active_source()
+        baseline_rows = self.wire.db.execute("SELECT COUNT(*) FROM docs").fetchone()[0]
+        original_bytes = deepcopy(self.inputs)
+        backup = sqlite3.connect(":memory:")
+        self.addCleanup(backup.close)
+        self.wire.db.backup(backup)
+        # Restore is intentionally isolated from all readers until the repaired
+        # index and current access policy are verified. This is not Cosmos PITR.
+        start = monotonic_ns()
+        self.wire.db.execute("DELETE FROM docs")
+        self.wire.db.commit()
+        self.rows.clear()
+        self.derived.clear()
+        self.assertTrue(self.query.query("What is the score?").abstained)
+        self.assertIsNone(self.query.resolve(evidence))
+        backup.backup(self.wire.db)
+        self.assertEqual(self.wire.db.execute("SELECT COUNT(*) FROM docs").fetchone()[0], baseline_rows)
+        self.assertEqual(self.store.lookup_job(original.source_key, original.job_id)["version"], "v1")
+        rebuilt, = self.controller.inventory()
+        self.assertNotEqual(rebuilt, original)
+        self.assertIsNone(self.catalog.active_source())
+        self.assertTrue(self.query.query("What is the score?").abstained)
+        with self.assertRaisesRegex(ValueError, "obsolete"):
+            self.publish(original)
+        self.assertEqual(self.publish(rebuilt), "published")
+        self.controller.inventory()
+        self.assertEqual(self.catalog.active_source(), original_version)
+        self.assertTrue(self.cleaner.verify(self.catalog.active_manifest()))
+        self.assertEqual(set(self.catalog.active_manifest()[1]), set(original_manifest[1]))
+        result = self.query.query("What is the score?")
+        self.assertFalse(result.abstained)
+        self.assertIn("1.29", result.claims[0].quote)
+        self.assertEqual(result.claims[0].citation.source.version, "v1")
+        preview = self.query.resolve(result.claims[0].evidence_id)
+        self.assertIn(b"1.29", preview.content)
+        outsider = Principal("tenant", "not-enrolled")
+        self.assertFalse(self.access.can_read(outsider, "manuals", original_version))
+        denied = DocumentQuery(self.catalog, self.search, self.reader, self.models,
+                               lambda version: self.access.can_read(outsider, "manuals", version))
+        self.assertTrue(denied.query("What is the score?").abstained)
+        self.assertIsNone(denied.resolve(result.claims[0].evidence_id))
+        self.assertEqual(self.inputs, original_bytes)
+        self.t43_receipt = {"environment": "local-synthetic", "source_version": original_version.version,
+                            "source_versions_lost": 0, "checkpoint_metadata_restored": True,
+                            "known_answer": "1.29", "outside_access_denied": True,
+                            "recovery_elapsed_ms": (monotonic_ns() - start) // 1_000_000,
+                            "azure_rollback_verified": False}
+        self.assertTrue(self.catalog.revoke(self.catalog.revision()))
+        self.assertTrue(self.query.query("What is the score?").abstained)
+        self.assertIsNone(self.query.resolve(result.claims[0].evidence_id))
 
     def test_corrupt_index_content_cannot_pass_manifest_verification(self):
         self.begin()
