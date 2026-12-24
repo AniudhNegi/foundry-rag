@@ -176,14 +176,14 @@ jobs:
               "$(sha256sum "$RUNNER_TEMP/baseline-package-scan.log" | cut -d ' ' -f1)" \
               "$(sha256sum "$RUNNER_TEMP/candidate-package-scan.log" | cut -d ' ' -f1)" \
               "$RUNNER_TEMP/release.oci" "$RUNNER_TEMP/dual-package-manifest.json"
-            printf 'dual-manifest-base64='; base64 -w0 "$RUNNER_TEMP/dual-package-manifest.json"; printf '\n'
+            python3 scripts/publisher_log_frame.py emit dual-manifest "$RUNNER_TEMP/dual-package-manifest.json"
           else
             cat "$RUNNER_TEMP/images.oci" "$package" > "$RUNNER_TEMP/release.oci"
           fi
           (( $(stat -c%s "$RUNNER_TEMP/release.oci") <= 536870912 ))
           # Only the short manifest and digests leave the runner at this stage.
           printf 't39-source=%s\nreceipt-sha256=%s\n' "$GITHUB_SHA" "$pin"
-          printf 'receipt-base64='; base64 -w0 "$frozen/receipt.json"; printf '\n'
+          python3 scripts/publisher_log_frame.py emit receipt "$frozen/receipt.json"
           printf 'wire-bytes=%s\n' "$(stat -c%s "$RUNNER_TEMP/release.oci")"
           printf 'wire-sha256=%s\n' "$(sha256sum "$RUNNER_TEMP/release.oci" | cut -d ' ' -f1)"
 

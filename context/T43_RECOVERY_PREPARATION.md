@@ -56,8 +56,21 @@ cleanup and hard expiry. Current-profile sender coordination may use up to
 within 5h45 and protected cleanup reserves at least 100 minutes. Legacy
 profiles retain their existing single-package and timing behavior.
 
-Pass the protected `dual-manifest-base64` and `dual-manifest-sha256` values to
-the exact publisher template and include the hash-pinned
+Capture the exact protected sender's live log text (not another run's log).
+The sender emits bounded `FOUNDRY-PUBLISH-LOG-V1` chunks rather than a
+single overlong base64 line. Decode each frame with its independent protected
+digest line and a fresh output path in a private directory:
+
+```sh
+python3 scripts/publisher_log_frame.py decode dual-manifest "<dual-manifest-sha256>" protected.log dual-package-manifest.json
+python3 scripts/publisher_log_frame.py decode receipt "<receipt-sha256>" protected.log release-receipt.json
+```
+
+Both files must verify byte-for-byte before using them. Re-encode the decoded
+dual manifest as base64 (without line breaks) for the existing publisher
+template parameter; never concatenate UI snippets or bypass the digest.
+Pass the verified base64 and SHA256 values to the exact publisher template
+and include the hash-pinned
 `scripts/t43_dual_package.py` as `fileHashes.t43DualPackage`. The existing
 publisher validates all bytes before publishing, stages both ZIPs as
 `function-incoming/upgrade-<package-sha256>.zip` using create-only writes and
