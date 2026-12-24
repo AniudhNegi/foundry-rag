@@ -208,12 +208,12 @@ def verify_cost(cost, approval, now, run, pin, commit):
         raise ValueError("current release approval must explicitly park video")
     if isinstance(run, CombinedStagingRun):
         # Earlier five-input cap approvals remain supported. The exact
-        # revised 9,500 cap is restricted to the reviewed D08 attempt, with
-        # a new budget approval and exact launch approval independently pinned.
+        # Revised caps are limited to their exact reviewed five-input run,
+        # with a new budget approval and exact launch approval independently pinned.
         # No change to service plan, billing or per-run allowance is implied.
         # Historical six-input proofs stay at 7,000.
         cap = money(approval.get("project_cap_inr"))
-        permitted_caps = ({Decimal("7000"), Decimal("7500"), Decimal("9500")}
+        permitted_caps = ({Decimal("7000"), Decimal("7500"), Decimal("9500"), Decimal("10500")}
                           if isinstance(run, FiveModalityStagingRun)
                           else {Decimal("7000")})
         if (approval.get("combined_tasks") != ["T41", "T42", "T43"]
@@ -223,9 +223,17 @@ def verify_cost(cost, approval, now, run, pin, commit):
         # The revised cap cannot be used to trade away the recorded reserve.
         if cap == Decimal("7500") and (unsettled < Decimal("1500") or prior_tax < Decimal("500")):
             raise ValueError("revised cap requires full prior unsettled and tax reserves")
-        if run.run_id == "c41f23d09" and cap != Decimal("9500"):
-            raise ValueError("D09 exact 9500 cap and reconciliation required")
-        if cap == Decimal("9500"):
+        if run.run_id == "c41f23d09" and cap not in (Decimal("9500"), Decimal("10500")):
+            raise ValueError("D09 exact approved project cap and reconciliation required")
+        if cap == Decimal("10500"):
+            if (run.run_id != "c41f23d09" or not isinstance(run, FiveModalityStagingRun)
+                    or approval.get("budget_action") != "one-paid-run"
+                    or approval.get("fresh_paid_run_approved") is not True
+                    or not isinstance(cost.get("liability_reconciliation"), dict)
+                    or cost["liability_reconciliation"].get("project_cap_inr") != "10500"
+                    or money(cost["liability_reconciliation"].get("d08_gross_liability_upper_bound_inr")) < Decimal("933.81")):
+                raise ValueError("D09 revised planning cap requires fresh paid-run approval and reconciled D08 reserve")
+        if cap in (Decimal("9500"), Decimal("10500")):
             # Preserve D08's previous gate. D09 is a separate exact attempt
             # and additionally binds reconciled old and D08 liability proof.
             if (not isinstance(run, FiveModalityStagingRun)

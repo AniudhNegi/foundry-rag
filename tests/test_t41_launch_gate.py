@@ -307,6 +307,46 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"exact D08/D09"):
             verify_cost(cost,approval,self.now,other,self.pin,self.commit)
 
+    def test_d09_10500_cap_requires_new_paid_approval_and_conservative_liability(self):
+        from t43_dual_package import hash_json
+        self.prepare(five=True,run_id="c41f23d09")
+        cost, approval = self.evidence["cost"],self.evidence["approval"]
+        cost.update(posted="3656.06",unsettled_reserve="3999.15",prior_tax_reserve="500",
+                    estimated_total_with_tax="1750.61")
+        approval.update(maximum_total_inr="2000",project_cap_inr="10500",
+                        release_profile="five-modalities-video-parked",combined_tasks=["T41","T42","T43"],
+                        budget_approval_message_id="Sentinel_"+"1"*32,message_id="Sentinel_"+"2"*32,
+                        budget_approval_observed_at=approval["observed_at"],
+                        budget_action="one-paid-run",fresh_paid_run_approved=True)
+        r={"run":self.run.run_id,"commit":self.commit,"manifest_sha256":self.pin,
+           "budget_approval_message_id":approval["budget_approval_message_id"],"project_cap_inr":"10500",
+           "observed_at":approval["observed_at"],"d08_teardown_verified":True,"prior_admin_cleanup_verified":True,
+           "current_credit_verified":True,"d08_liability_evidence_sha256":"3"*64,"posted_group_receipt_sha256":"4"*64,
+           "prior_unsettled_before_attribution_inr":"3500.00","d06_attributed_posted_inr":"434.66",
+           "historical_posted_anchor_inr":"3656.06","remaining_old_unsettled_inr":"3065.34",
+           "d08_gross_liability_upper_bound_inr":"933.81","d08_attributed_posted_inr":"0.00",
+           "d08_unposted_inr":"933.81","posted_at_reconciliation_inr":"3656.06"}
+        cost["liability_reconciliation"]=r
+        def repin():approval["liability_reconciliation_sha256"]=hash_json(r)
+        def budget():return verify_cost(cost,approval,self.now,self.run,self.pin,self.commit)
+        repin();self.assertEqual(str(budget()),"3656.06")
+        for k,v in (("budget_action","planning-only"),("fresh_paid_run_approved",False),
+                    ("project_cap_inr","10501"),("message_id",approval["budget_approval_message_id"])):
+            old=approval[k];approval[k]=v
+            with self.assertRaises(ValueError):budget()
+            approval[k]=old
+        for k,v in (("project_cap_inr","9500"),("d08_gross_liability_upper_bound_inr","933.80")):
+            old=r[k];r[k]=v;repin()
+            with self.assertRaises(ValueError):budget()
+            r[k]=old;repin()
+        cost["posted"]="4000.85"; self.assertEqual(str(budget()),"4000.85")
+        cost["posted"]="4000.86"
+        with self.assertRaisesRegex(ValueError,"cumulative"):budget()
+        other=FiveModalityStagingRun.new("c41f23d08",self.now,"a"*32,self.now+timedelta(hours=2))
+        approval["run"]=other.run_id
+        with self.assertRaisesRegex(ValueError,"fresh paid-run approval"):
+            verify_cost(cost,approval,self.now,other,self.pin,self.commit)
+
     def test_revised_cap_cannot_be_used_for_six_input_run(self):
         self.prepare(combined=True)
         cost, approval = self.evidence["cost"], self.evidence["approval"]
