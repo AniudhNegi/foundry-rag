@@ -71,6 +71,8 @@ D09_PROJECT_GROUPS = frozenset((
     "rag_foundry_test",
 ))
 D09_RUN_GROUPS = frozenset(("fdrt40-c41f23d09-infra", "fdrt40-c41f23d09-proof"))
+D10_RUN_GROUPS = frozenset(("fdrt40-c41f23d10-infra", "fdrt40-c41f23d10-proof"))
+D10_PROJECT_GROUPS = D09_PROJECT_GROUPS | D10_RUN_GROUPS
 
 def verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance):
     """Credit only exact current-run posted spend from a complete fresh query.
@@ -78,23 +80,30 @@ def verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance):
     Without a ledger, retain the entire allowance. Malformed or ambiguous
     supplied attribution cannot reduce reserves: reject before any paid write.
     """
-    if "d09_cost_ledger" not in cost:
+    if run.run_id not in ("c41f23d09", "c41f23d10"):
+        raise ValueError("Exact current-run cost scope required")
+    is_d10 = run.run_id == "c41f23d10"
+    project_groups = D10_PROJECT_GROUPS if is_d10 else D09_PROJECT_GROUPS
+    run_groups = D10_RUN_GROUPS if is_d10 else D09_RUN_GROUPS
+    ledger_name = "d10_cost_ledger" if is_d10 else "d09_cost_ledger"
+    attribution_name = "d10_attributed_posted_inr" if is_d10 else "d09_attributed_posted_inr"
+    if ledger_name not in cost:
         return Decimal(0)
-    ledger = cost["d09_cost_ledger"]
+    ledger = cost[ledger_name]
     if not isinstance(ledger, dict):
         raise ValueError("D09 cost ledger is ambiguous")
-    if (not HEX.fullmatch(str(cost.get("d09_cost_ledger_sha256", "")))
-            or hash_json(ledger) != cost["d09_cost_ledger_sha256"]
+    if (not HEX.fullmatch(str(cost.get(ledger_name+"_sha256", "")))
+            or hash_json(ledger) != cost[ledger_name+"_sha256"]
             or ledger.get("run") != run.run_id or ledger.get("commit") != commit
             or ledger.get("manifest_sha256") != pin or ledger.get("currency") != "INR"
             or ledger.get("observed_at") != cost["observed_at"]
             or ledger.get("query_complete") is not True
-            or ledger.get("group_scope_sha256") != hash_json(sorted(D09_PROJECT_GROUPS))
+            or ledger.get("group_scope_sha256") != hash_json(sorted(project_groups))
             or not HEX.fullmatch(str(ledger.get("query_response_sha256", "")))
             or ledger.get("query_response_sha256") != cost.get("posted_query_sha256")):
         raise ValueError("D09 cost ledger lacks exact fresh query binding")
     groups = ledger.get("posted_by_group")
-    if not isinstance(groups, dict) or set(groups) != D09_PROJECT_GROUPS:
+    if not isinstance(groups, dict) or set(groups) != project_groups:
         raise ValueError("D09 cost ledger lacks exact complete project group scope")
     values = {name: money(value) for name, value in groups.items()}
     # The independently captured normalized Cost Management result must be
@@ -105,18 +114,18 @@ def verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance):
     if (not isinstance(result, dict)
             or hash_json(result) != ledger["query_response_sha256"]
             or result.get("observed_at") != cost["observed_at"]
-            or result.get("group_scope") != sorted(D09_PROJECT_GROUPS)
+            or result.get("group_scope") != sorted(project_groups)
             or result.get("nextLink") is not None or "nextLink" not in result
             or not isinstance(result.get("rows"), list)):
         raise ValueError("D09 cost ledger missing exact reviewed grouped query result")
-    queried = dict.fromkeys(D09_PROJECT_GROUPS, Decimal(0))
+    queried = dict.fromkeys(project_groups, Decimal(0))
     seen = set()
     for row in result["rows"]:
         if (not isinstance(row, dict) or set(row) != {"ResourceGroupName", "PreTaxCost", "Currency"}
                 or row.get("Currency") != "INR" or not isinstance(row.get("ResourceGroupName"), str)):
             raise ValueError("D09 invalid grouped cost row")
         name = row["ResourceGroupName"].casefold()
-        if name not in D09_PROJECT_GROUPS or name in seen:
+        if name not in project_groups or name in seen:
             raise ValueError("D09 duplicated or out-of-scope grouped cost row")
         seen.add(name)
         queried[name] = money(row["PreTaxCost"])
@@ -124,8 +133,8 @@ def verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance):
         raise ValueError("D09 cost ledger attribution differs from grouped cost query")
     if sum(values.values(), Decimal(0)) != posted or money(ledger.get("project_posted_inr")) != posted:
         raise ValueError("D09 cost ledger aggregate differs from reviewed project posted total")
-    attributed = sum((values[name] for name in D09_RUN_GROUPS), Decimal(0))
-    if money(ledger.get("d09_attributed_posted_inr")) != attributed:
+    attributed = sum((values[name] for name in run_groups), Decimal(0))
+    if money(ledger.get(attribution_name)) != attributed:
         raise ValueError("D09 cost ledger attribution differs from exact proof/infra groups")
     if attributed > allowance:
         raise ValueError("D09 current-run posted spend exceeds full allowance")
@@ -152,6 +161,10 @@ def verify_d09_liability(cost, approval, now, run, pin, commit, posted, unsettle
             or not all(HEX.fullmatch(str(r.get(k, ""))) for k in
                        ("d08_liability_evidence_sha256", "posted_group_receipt_sha256"))):
         raise ValueError("D09 liability reconciliation lacks exact scope and reviewed evidence")
+    if run.run_id == "c41f23d10" and (r.get("d09_paid_launch_started") is not False
+            or r.get("d09_no_paid_stacks_verified") is not True or r.get("d09_admin_cleanup_verified") is not True
+            or not HEX.fullmatch(str(r.get("d09_cleanup_evidence_sha256", "")))):
+        raise ValueError("D10 requires independently reviewed D09 no-paid-launch and cleanup evidence")
     try:
         observed = utc(r["observed_at"])
         budget_observed = utc(approval["budget_approval_observed_at"])
@@ -202,7 +215,7 @@ def verify_cost(cost, approval, now, run, pin, commit):
         raise ValueError("tax-inclusive estimate exceeds exact approved allowance")
     cap = BUDGET
     remaining_allowance = allowance
-    if run.run_id == "c41f23d09" and not isinstance(run, FiveModalityStagingRun):
+    if run.run_id in ("c41f23d09", "c41f23d10") and not isinstance(run, FiveModalityStagingRun):
         raise ValueError("D09 requires exact five-input profile")
     if isinstance(run, FiveModalityStagingRun) and approval.get("release_profile") != "five-modalities-video-parked":
         raise ValueError("current release approval must explicitly park video")
@@ -225,8 +238,10 @@ def verify_cost(cost, approval, now, run, pin, commit):
             raise ValueError("revised cap requires full prior unsettled and tax reserves")
         if run.run_id == "c41f23d09" and cap not in (Decimal("9500"), Decimal("10500")):
             raise ValueError("D09 exact approved project cap and reconciliation required")
+        if run.run_id == "c41f23d10" and cap != Decimal("10500"):
+            raise ValueError("D10 exact approved 10500 project cap and reconciliation required")
         if cap == Decimal("10500"):
-            if (run.run_id != "c41f23d09" or not isinstance(run, FiveModalityStagingRun)
+            if (run.run_id not in ("c41f23d09", "c41f23d10") or not isinstance(run, FiveModalityStagingRun)
                     or approval.get("budget_action") != "one-paid-run"
                     or approval.get("fresh_paid_run_approved") is not True
                     or not isinstance(cost.get("liability_reconciliation"), dict)
@@ -237,12 +252,12 @@ def verify_cost(cost, approval, now, run, pin, commit):
             # Preserve D08's previous gate. D09 is a separate exact attempt
             # and additionally binds reconciled old and D08 liability proof.
             if (not isinstance(run, FiveModalityStagingRun)
-                    or run.run_id not in ("c41f23d08", "c41f23d09")
+                    or run.run_id not in ("c41f23d08", "c41f23d09", "c41f23d10")
                     or allowance != Decimal("2000")
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("budget_approval_message_id", "")))
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("message_id", "")))
                     or approval["budget_approval_message_id"] == approval["message_id"]):
-                raise ValueError("exact D08/D09 owner budget and launch approvals required")
+                raise ValueError("exact D10 owner budget and launch approvals required" if run.run_id == "c41f23d10" else "exact D08/D09 owner budget and launch approvals required")
             if run.run_id == "c41f23d08":
                 if unsettled < Decimal("3500") or prior_tax < Decimal("500"):
                     raise ValueError("D08 revised cap requires full prior unsettled and tax reserves")
