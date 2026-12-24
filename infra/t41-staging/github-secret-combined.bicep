@@ -6,12 +6,13 @@ param importApproved bool = false
 @maxLength(12)
 param runId string
 @secure()
-param fixturePem string = ''
+@minLength(1)
+param fixturePem string
 @description('Unix expiry no later than the independently armed staging cutoff.')
 param secretExpiresEpoch int = 0
 param expiresUtc string = '1970-01-01T00:00:00Z'
 
-var enabled = importApproved && startsWith(runId, 'c41') && !empty(fixturePem) && secretExpiresEpoch > 0 && secretExpiresEpoch <= dateTimeToEpoch(expiresUtc)
+var enabled = importApproved && startsWith(runId, 'c41') && secretExpiresEpoch > 0 && secretExpiresEpoch <= dateTimeToEpoch(expiresUtc)
 resource vault 'Microsoft.KeyVault/vaults@2023-07-01' existing = { name: 'fdrt41kv${runId}' }
 // ARM control-plane secret creation does not require a vault firewall change.
 // This secret is the only fixture credential in the disposable vault; the

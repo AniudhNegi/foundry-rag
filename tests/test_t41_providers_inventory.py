@@ -124,10 +124,22 @@ class TestT41Providers(unittest.TestCase):
         self.assertEqual(props["networkAcls"]["defaultAction"], "Deny")
         self.assertEqual(props["networkAcls"]["bypass"], "None")
         self.assertTrue(props["enableRbacAuthorization"])
+        self.assertTrue(props["enablePurgeProtection"])
+        self.assertEqual(props["softDeleteRetentionInDays"], 7)
         self.assertEqual(props["accessPolicies"], [])
         self.assertFalse(self.combined_vault["parameters"]["deployApproved"]["defaultValue"])
         self.assertNotIn("fdr-github-9c5ce900", json.dumps(self.combined_vault))
-        self.assertEqual(self.combined_secret["parameters"]["fixturePem"]["type"].lower(), "securestring")
+        fixture = self.combined_secret["parameters"]["fixturePem"]
+        self.assertEqual(fixture["type"].lower(), "securestring")
+        self.assertEqual(fixture["minLength"], 1)
+        self.assertNotIn("defaultValue", fixture)
+        [secret] = self.combined_secret["resources"]
+        condition = secret["condition"]
+        if condition == "[variables('enabled')]":
+            condition = self.combined_secret["variables"]["enabled"]
+        self.assertNotIn("fixturePem", condition)
+        for gate in ("importApproved", "runId", "secretExpiresEpoch", "expiresUtc"):
+            self.assertIn(gate, condition)
         self.assertFalse(self.combined_secret["parameters"]["importApproved"]["defaultValue"])
         self.assertEqual(set(self.combined_secret["outputs"]), {"secretRef"})
         self.assertNotIn("fixturePem", json.dumps(self.combined_secret["outputs"]))
