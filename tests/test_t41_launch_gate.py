@@ -122,8 +122,8 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "park video"):
             budget()
 
-    def test_d07_exact_owner_budget_requires_all_prior_reserves(self):
-        self.prepare(five=True, run_id="c41f23d07")
+    def test_d08_exact_owner_budget_requires_all_prior_reserves(self):
+        self.prepare(five=True, run_id="c41f23d08")
         cost, approval = self.evidence["cost"], self.evidence["approval"]
         cost.update(posted="3221.40", unsettled_reserve="3500", prior_tax_reserve="500",
                     estimated_total_with_tax="1750.61")
@@ -162,7 +162,7 @@ class TestT41LaunchGate(unittest.TestCase):
                 with self.assertRaises(ValueError):budget()
                 approval[key]=saved
         saved=approval["budget_approval_message_id"];approval["budget_approval_message_id"]=approval["message_id"]
-        with self.assertRaisesRegex(ValueError,"D07 owner"):
+        with self.assertRaisesRegex(ValueError,"D08 owner"):
             budget()
         approval["budget_approval_message_id"]=saved
         saved=cost["observed_at"];cost["observed_at"]=(self.now-timedelta(minutes=31)).isoformat()
@@ -173,10 +173,10 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"one-time owner"):
             budget()
         approval["observed_at"]=saved
-        # Even otherwise-valid evidence cannot silently expand this authorization to D08.
-        other=FiveModalityStagingRun.new("c41f23d08",self.now,"a"*32,self.now+timedelta(hours=2))
+        # Even otherwise-valid evidence cannot silently expand this authorization to D09.
+        other=FiveModalityStagingRun.new("c41f23d09",self.now,"a"*32,self.now+timedelta(hours=2))
         approval["run"]=other.run_id
-        with self.assertRaisesRegex(ValueError,"D07 owner"):
+        with self.assertRaisesRegex(ValueError,"D08 owner"):
             verify_cost(cost,approval,self.now,other,self.pin,self.commit)
 
     def test_revised_cap_cannot_be_used_for_six_input_run(self):

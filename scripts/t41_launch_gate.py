@@ -51,7 +51,7 @@ def verify_cost(cost, approval, now, run, pin, commit):
         raise ValueError("current release approval must explicitly park video")
     if isinstance(run, CombinedStagingRun):
         # Earlier five-input cap approvals remain supported. The exact
-        # revised 9,500 cap is restricted to the reviewed D07 attempt, with
+        # revised 9,500 cap is restricted to the reviewed D08 attempt, with
         # a new budget approval and exact launch approval independently pinned.
         # No change to service plan, billing or per-run allowance is implied.
         # Historical six-input proofs stay at 7,000.
@@ -67,17 +67,17 @@ def verify_cost(cost, approval, now, run, pin, commit):
         if cap == Decimal("7500") and (unsettled < Decimal("1500") or prior_tax < Decimal("500")):
             raise ValueError("revised cap requires full prior unsettled and tax reserves")
         if cap == Decimal("9500"):
-            # Approved only for one fresh D07 run. Keep the earlier 1,500
+            # Approved only for one fresh D08 run. Keep the earlier 1,500
             # unsettled reserve plus the previous run's 2,000 and 500 tax.
             if (not isinstance(run, FiveModalityStagingRun)
-                    or run.run_id != "c41f23d07"
+                    or run.run_id != "c41f23d08"
                     or allowance != Decimal("2000")
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("budget_approval_message_id", "")))
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("message_id", "")))
                     or approval["budget_approval_message_id"] == approval["message_id"]):
-                raise ValueError("exact D07 owner budget and launch approvals required")
+                raise ValueError("exact D08 owner budget and launch approvals required")
             if unsettled < Decimal("3500") or prior_tax < Decimal("500"):
-                raise ValueError("D07 revised cap requires full prior unsettled and tax reserves")
+                raise ValueError("D08 revised cap requires full prior unsettled and tax reserves")
     if posted + unsettled + prior_tax + allowance > cap:
         raise ValueError("cumulative project budget would be exceeded")
     if cost.get("unposted_usage_accounted_for") is not True:
