@@ -14,9 +14,9 @@ class TestT41LaunchGate(unittest.TestCase):
     def setUp(self):
         self.prepare()
 
-    def prepare(self, *, combined=False, five=False):
+    def prepare(self, *, combined=False, five=False, run_id="c41f00001"):
         start = datetime(2026, 12, 22, 12, tzinfo=timezone.utc)
-        self.run = (FiveModalityStagingRun.new("c41f00001", start, "a"*32, start + timedelta(hours=2)) if five else
+        self.run = (FiveModalityStagingRun.new(run_id, start, "a"*32, start + timedelta(hours=2)) if five else
                     CombinedStagingRun.new("c41local1", start, "a"*32, start + timedelta(hours=2))
                     if combined else StagingRun.new("localt41", start, "a"*32, start + timedelta(hours=2),
                                                     cleanup_after=timedelta(hours=2, minutes=30)))
@@ -122,6 +122,63 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "park video"):
             budget()
 
+    def test_d07_exact_owner_budget_requires_all_prior_reserves(self):
+        self.prepare(five=True, run_id="c41f23d07")
+        cost, approval = self.evidence["cost"], self.evidence["approval"]
+        cost.update(posted="3221.40", unsettled_reserve="3500", prior_tax_reserve="500",
+                    estimated_total_with_tax="1750.61")
+        approval.update(maximum_total_inr="2000", project_cap_inr="9500",
+                        combined_tasks=["T41", "T42", "T43"],
+                        release_profile="five-modalities-video-parked",
+                        budget_approval_message_id="Sentinel_"+"1"*32,
+                        message_id="Sentinel_"+"2"*32)
+        def budget():
+            return verify_cost(cost, approval, self.now, self.run, self.pin, self.commit)
+        self.assertEqual(str(budget()), "3221.40")
+        # ₹3,500 + ₹500 + ₹2,000 retained; exactly ₹9,500 is allowed.
+        cost["posted"]="3500"
+        self.assertEqual(str(budget()), "3500")
+        cost["posted"]="3500.01"
+        with self.assertRaisesRegex(ValueError, "cumulative"):
+            budget()
+        cost["posted"]="3221.40"
+        for key,changed in (("unsettled_reserve","3499.99"),("prior_tax_reserve","499.99"),
+                            ("unposted_usage_accounted_for",False),("estimated_total_with_tax","2000.01")):
+            with self.subTest(cost_field=key):
+                saved=cost[key];cost[key]=changed
+                with self.assertRaises(ValueError): budget()
+                cost[key]=saved
+        for key in ("unsettled_reserve","prior_tax_reserve"):
+            saved=cost.pop(key)
+            with self.assertRaises((ValueError,KeyError)):budget()
+            cost[key]=saved
+        for key,changed in (("maximum_total_inr","1999"),("maximum_total_inr","2001"),
+                            ("project_cap_inr","9501"),("budget_approval_message_id",None),
+                            ("message_id",None),("approved_by",1234),("single_run",False),
+                            ("manifest_sha256","0"*64),("combined_tasks",["T41","T42"]),
+                            ("release_profile","six-modalities")):
+            with self.subTest(approval_field=key,changed=changed):
+                saved=approval[key];approval[key]=changed
+                with self.assertRaises(ValueError):budget()
+                approval[key]=saved
+        saved=approval["budget_approval_message_id"];approval["budget_approval_message_id"]=approval["message_id"]
+        with self.assertRaisesRegex(ValueError,"D07 owner"):
+            budget()
+        approval["budget_approval_message_id"]=saved
+        saved=cost["observed_at"];cost["observed_at"]=(self.now-timedelta(minutes=31)).isoformat()
+        with self.assertRaisesRegex(ValueError,"refresh"):
+            budget()
+        cost["observed_at"]=saved
+        saved=approval["observed_at"];approval["observed_at"]=(self.now-timedelta(hours=3)).isoformat()
+        with self.assertRaisesRegex(ValueError,"one-time owner"):
+            budget()
+        approval["observed_at"]=saved
+        # Even otherwise-valid evidence cannot silently expand this authorization to D08.
+        other=FiveModalityStagingRun.new("c41f23d08",self.now,"a"*32,self.now+timedelta(hours=2))
+        approval["run"]=other.run_id
+        with self.assertRaisesRegex(ValueError,"D07 owner"):
+            verify_cost(cost,approval,self.now,other,self.pin,self.commit)
+
     def test_revised_cap_cannot_be_used_for_six_input_run(self):
         self.prepare(combined=True)
         cost, approval = self.evidence["cost"], self.evidence["approval"]
@@ -129,6 +186,11 @@ class TestT41LaunchGate(unittest.TestCase):
                     estimated_total_with_tax="1750.61")
         approval.update(maximum_total_inr="2000", project_cap_inr="7500",
                         combined_tasks=["T41", "T42", "T43"])
+        with self.assertRaisesRegex(ValueError, "exact combined scope"):
+            verify_cost(cost, approval, self.now, self.run, self.pin, self.commit)
+        approval.update(project_cap_inr="9500", budget_approval_message_id="Sentinel_"+"1"*32,
+                        message_id="Sentinel_"+"2"*32)
+        cost["unsettled_reserve"]="3500"
         with self.assertRaisesRegex(ValueError, "exact combined scope"):
             verify_cost(cost, approval, self.now, self.run, self.pin, self.commit)
 
