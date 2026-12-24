@@ -7,7 +7,7 @@ from t22_deadline import utc
 from t40_check_preview import check
 from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
 from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, reviewed
-from t43_dual_package import checked_manifest
+from t43_dual_package import checked_manifest, hash_json
 
 HEX = re.compile(r"[a-f0-9]{64}")
 ACCESS = {
@@ -30,6 +30,160 @@ def access_for(run):
     return ACCESS
 
 
+D09_PROJECT_GROUPS = frozenset((
+    "fdrt39p-r191722p-infra",
+    "fdrt39p-r191722p-proof",
+    "fdrt39p-r191954p-infra",
+    "fdrt39p-r191954p-proof",
+    "fdrt39r-r191115a-infra",
+    "fdrt39r-r191115a-proof",
+    "fdrt39r-r191500b-infra",
+    "fdrt39r-r191500b-proof",
+    "fdrt40-c41d23a01-infra",
+    "fdrt40-c41d23a01-proof",
+    "fdrt40-c41f23d02-infra",
+    "fdrt40-c41f23d02-proof",
+    "fdrt40-c41f23d03-infra",
+    "fdrt40-c41f23d03-proof",
+    "fdrt40-c41f23d04-infra",
+    "fdrt40-c41f23d04-proof",
+    "fdrt40-c41f23d05-infra",
+    "fdrt40-c41f23d05-proof",
+    "fdrt40-c41f23d06-infra",
+    "fdrt40-c41f23d06-proof",
+    "fdrt40-c41f23d07-infra",
+    "fdrt40-c41f23d07-proof",
+    "fdrt40-c41f23d08-infra",
+    "fdrt40-c41f23d08-proof",
+    "fdrt40-c41f23d09-infra",
+    "fdrt40-c41f23d09-proof",
+    "fdrt40-r200343a-infra",
+    "fdrt40-r200343a-proof",
+    "fdrt40-r210412b-infra",
+    "fdrt40-r210412b-proof",
+    "fdrt40-r220825a-infra",
+    "fdrt40-r220825a-proof",
+    "fdrt40-r22t40b1-infra",
+    "fdrt40-r22t40b1-proof",
+    "me_fdrsmk-t12093237_rag_foundry_test_uksouth",
+    "me_fdrt22-t22011312_rag_foundry_test_uksouth",
+    "me_fdrt22-t22cfdee8_rag_foundry_test_uksouth",
+    "rag_foundry_test",
+))
+D09_RUN_GROUPS = frozenset(("fdrt40-c41f23d09-infra", "fdrt40-c41f23d09-proof"))
+
+def verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance):
+    """Credit only exact current-run posted spend from a complete fresh query.
+
+    Without a ledger, retain the entire allowance. Malformed or ambiguous
+    supplied attribution cannot reduce reserves: reject before any paid write.
+    """
+    if "d09_cost_ledger" not in cost:
+        return Decimal(0)
+    ledger = cost["d09_cost_ledger"]
+    if not isinstance(ledger, dict):
+        raise ValueError("D09 cost ledger is ambiguous")
+    if (not HEX.fullmatch(str(cost.get("d09_cost_ledger_sha256", "")))
+            or hash_json(ledger) != cost["d09_cost_ledger_sha256"]
+            or ledger.get("run") != run.run_id or ledger.get("commit") != commit
+            or ledger.get("manifest_sha256") != pin or ledger.get("currency") != "INR"
+            or ledger.get("observed_at") != cost["observed_at"]
+            or ledger.get("query_complete") is not True
+            or ledger.get("group_scope_sha256") != hash_json(sorted(D09_PROJECT_GROUPS))
+            or not HEX.fullmatch(str(ledger.get("query_response_sha256", "")))
+            or ledger.get("query_response_sha256") != cost.get("posted_query_sha256")):
+        raise ValueError("D09 cost ledger lacks exact fresh query binding")
+    groups = ledger.get("posted_by_group")
+    if not isinstance(groups, dict) or set(groups) != D09_PROJECT_GROUPS:
+        raise ValueError("D09 cost ledger lacks exact complete project group scope")
+    values = {name: money(value) for name, value in groups.items()}
+    # The independently captured normalized Cost Management result must be
+    # present, not just a claimed digest. Match its query timestamp and exact
+    # scope, independently sum the unique returned rows, and account for
+    # omitted zero groups only when pagination is explicitly absent.
+    result = cost.get("posted_query")
+    if (not isinstance(result, dict)
+            or hash_json(result) != ledger["query_response_sha256"]
+            or result.get("observed_at") != cost["observed_at"]
+            or result.get("group_scope") != sorted(D09_PROJECT_GROUPS)
+            or result.get("nextLink") is not None or "nextLink" not in result
+            or not isinstance(result.get("rows"), list)):
+        raise ValueError("D09 cost ledger missing exact reviewed grouped query result")
+    queried = dict.fromkeys(D09_PROJECT_GROUPS, Decimal(0))
+    seen = set()
+    for row in result["rows"]:
+        if (not isinstance(row, dict) or set(row) != {"ResourceGroupName", "PreTaxCost", "Currency"}
+                or row.get("Currency") != "INR" or not isinstance(row.get("ResourceGroupName"), str)):
+            raise ValueError("D09 invalid grouped cost row")
+        name = row["ResourceGroupName"].casefold()
+        if name not in D09_PROJECT_GROUPS or name in seen:
+            raise ValueError("D09 duplicated or out-of-scope grouped cost row")
+        seen.add(name)
+        queried[name] = money(row["PreTaxCost"])
+    if not seen or queried != values:
+        raise ValueError("D09 cost ledger attribution differs from grouped cost query")
+    if sum(values.values(), Decimal(0)) != posted or money(ledger.get("project_posted_inr")) != posted:
+        raise ValueError("D09 cost ledger aggregate differs from reviewed project posted total")
+    attributed = sum((values[name] for name in D09_RUN_GROUPS), Decimal(0))
+    if money(ledger.get("d09_attributed_posted_inr")) != attributed:
+        raise ValueError("D09 cost ledger attribution differs from exact proof/infra groups")
+    if attributed > allowance:
+        raise ValueError("D09 current-run posted spend exceeds full allowance")
+    return attributed
+
+
+def verify_d09_liability(cost, approval, now, run, pin, commit, posted, unsettled, prior_tax):
+    """Require one exact reviewed immutable reconciliation, plus each fresh cost readback.
+
+    Reconciliation pins the incurred D08 upper bound and attributable posting
+    at review. Later posting increases remain conservatively charged until a
+    newly reviewed reconciliation/approval is supplied; no automatic release.
+    """
+    r = cost.get("liability_reconciliation")
+    if not isinstance(r, dict) or not HEX.fullmatch(str(approval.get("liability_reconciliation_sha256", ""))):
+        raise ValueError("D09 exact liability reconciliation and owner pin required")
+    if hash_json(r) != approval["liability_reconciliation_sha256"]:
+        raise ValueError("D09 liability reconciliation pin mismatch")
+    if (r.get("run") != run.run_id or r.get("commit") != commit or r.get("manifest_sha256") != pin
+            or r.get("budget_approval_message_id") != approval["budget_approval_message_id"]
+            or r.get("d08_teardown_verified") is not True
+            or r.get("prior_admin_cleanup_verified") is not True
+            or r.get("current_credit_verified") is not True
+            or not all(HEX.fullmatch(str(r.get(k, ""))) for k in
+                       ("d08_liability_evidence_sha256", "posted_group_receipt_sha256"))):
+        raise ValueError("D09 liability reconciliation lacks exact scope and reviewed evidence")
+    try:
+        observed = utc(r["observed_at"])
+        budget_observed = utc(approval["budget_approval_observed_at"])
+        launch_observed = utc(approval["observed_at"])
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("D09 fresh budget and liability observation required") from None
+    if (not utc(run.started)-timedelta(minutes=30) <= observed <= launch_observed <= now
+            or not utc(run.started)-timedelta(hours=2) <= budget_observed <= launch_observed
+            or observed > utc(cost["observed_at"])):
+        raise ValueError("D09 stale or future liability/budget evidence")
+    try:
+        before = money(r["prior_unsettled_before_attribution_inr"])
+        d06 = money(r["d06_attributed_posted_inr"])
+        historical = money(r["historical_posted_anchor_inr"])
+        old = money(r["remaining_old_unsettled_inr"])
+        gross = money(r["d08_gross_liability_upper_bound_inr"])
+        attributed = money(r["d08_attributed_posted_inr"])
+        d08_unposted = money(r["d08_unposted_inr"])
+        reviewed_posted = money(r["posted_at_reconciliation_inr"])
+    except (KeyError, ValueError, TypeError):
+        raise ValueError("D09 missing exact historical and D08 liability amounts") from None
+    if (before != Decimal("3500.00") or d06 != Decimal("434.66")
+            or historical != Decimal("3656.06") or old < before-d06):
+        raise ValueError("D09 earlier reserve reduction lacks documented D06 attribution")
+    if (reviewed_posted < historical or posted < reviewed_posted or gross <= Decimal(0)
+            or attributed > gross or attributed > reviewed_posted-historical
+            or d08_unposted != gross-attributed):
+        raise ValueError("D09 D08 liability upper bound or attributed posting invalid")
+    if unsettled < old+d08_unposted or prior_tax < Decimal("500"):
+        raise ValueError("D09 revised cap requires complete old and D08 reserves and tax")
+
+
 def verify_cost(cost, approval, now, run, pin, commit):
     """Reserve all outstanding charges and the approved whole-test amount."""
     if cost.get("currency") != "INR" or not timedelta(0) <= now - utc(cost["observed_at"]) <= timedelta(minutes=30):
@@ -47,6 +201,9 @@ def verify_cost(cost, approval, now, run, pin, commit):
     if not Decimal(0) < estimate <= allowance:
         raise ValueError("tax-inclusive estimate exceeds exact approved allowance")
     cap = BUDGET
+    remaining_allowance = allowance
+    if run.run_id == "c41f23d09" and not isinstance(run, FiveModalityStagingRun):
+        raise ValueError("D09 requires exact five-input profile")
     if isinstance(run, FiveModalityStagingRun) and approval.get("release_profile") != "five-modalities-video-parked":
         raise ValueError("current release approval must explicitly park video")
     if isinstance(run, CombinedStagingRun):
@@ -66,19 +223,29 @@ def verify_cost(cost, approval, now, run, pin, commit):
         # The revised cap cannot be used to trade away the recorded reserve.
         if cap == Decimal("7500") and (unsettled < Decimal("1500") or prior_tax < Decimal("500")):
             raise ValueError("revised cap requires full prior unsettled and tax reserves")
+        if run.run_id == "c41f23d09" and cap != Decimal("9500"):
+            raise ValueError("D09 exact 9500 cap and reconciliation required")
         if cap == Decimal("9500"):
-            # Approved only for one fresh D08 run. Keep the earlier 1,500
-            # unsettled reserve plus the previous run's 2,000 and 500 tax.
+            # Preserve D08's previous gate. D09 is a separate exact attempt
+            # and additionally binds reconciled old and D08 liability proof.
             if (not isinstance(run, FiveModalityStagingRun)
-                    or run.run_id != "c41f23d08"
+                    or run.run_id not in ("c41f23d08", "c41f23d09")
                     or allowance != Decimal("2000")
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("budget_approval_message_id", "")))
                     or not re.fullmatch(r"Sentinel_[a-f0-9]{32}", str(approval.get("message_id", "")))
                     or approval["budget_approval_message_id"] == approval["message_id"]):
-                raise ValueError("exact D08 owner budget and launch approvals required")
-            if unsettled < Decimal("3500") or prior_tax < Decimal("500"):
-                raise ValueError("D08 revised cap requires full prior unsettled and tax reserves")
-    if posted + unsettled + prior_tax + allowance > cap:
+                raise ValueError("exact D08/D09 owner budget and launch approvals required")
+            if run.run_id == "c41f23d08":
+                if unsettled < Decimal("3500") or prior_tax < Decimal("500"):
+                    raise ValueError("D08 revised cap requires full prior unsettled and tax reserves")
+            else:
+                d09_posted = verify_d09_posted_ledger(cost, run, pin, commit, posted, allowance)
+                # Reconciliation's reviewed prior spend must not be inflated by
+                # later D09 postings. Only the exact current-run part reduces
+                # the still-reserved allowance.
+                verify_d09_liability(cost, approval, now, run, pin, commit, posted-d09_posted, unsettled, prior_tax)
+                remaining_allowance = allowance-d09_posted
+    if posted + unsettled + prior_tax + remaining_allowance > cap:
         raise ValueError("cumulative project budget would be exceeded")
     if cost.get("unposted_usage_accounted_for") is not True:
         raise ValueError("prior unsettled usage must be accounted for")
