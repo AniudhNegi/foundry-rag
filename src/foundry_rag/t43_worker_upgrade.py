@@ -15,6 +15,7 @@ from time import monotonic
 from zipfile import ZipFile, BadZipFile
 
 from .staging_recovery import RecoveryError, Scope
+from .staging_names import names_for
 
 SHA = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
@@ -137,9 +138,10 @@ def verify_deployed_content(scope,manifest_sha256,pin,link,*,get_properties,down
     The callbacks must use the approved private route and exact account/container;
     byte comparison is performed here, not trusted to a transport assertion.
     """
+    scope.check(scope.resource_group)
     expected={"run":scope.run_id,"manifest_sha256":manifest_sha256,
         "worker_resource":f"/subscriptions/9c5ce900-1547-42c5-b5ad-a0cd9d5e13d9/resourceGroups/{scope.resource_group}/providers/Microsoft.Web/sites/{scope.worker}",
-        "deployment_container":f"fdrt40fn{scope.run_id}/function-packages"}
+        "deployment_container":f"{names_for(scope.run_id).host_storage}/function-packages"}
     if (not isinstance(link,dict) or any(link.get(k)!=v for k,v in expected.items()) or not SHA.fullmatch(pin.content_manifest_sha256 or "")
             or type(pin.file_count) is not int or pin.file_count<=0 or type(observed_epoch_ms) is not int or observed_epoch_ms<=0):
         raise RecoveryError("exact deployed package scope or scanned content pin differs")

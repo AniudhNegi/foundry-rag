@@ -17,6 +17,7 @@ from .cosmos_publication import CosmosPublicationCatalog, cosmos_headers
 from .cosmos_scope import database_from_settings
 from .source_access import CosmosSourceAccess
 from .staging_recovery import RecoveryError
+from .staging_names import names_for
 from .staging_job_restore import restore_job
 from .search_schema import index_schema
 from .azure_search import _API
@@ -64,7 +65,7 @@ def recover_pdf(scope, pin, *, expected_group, fixture_sha256, approved_model_en
             or settings.get("FOUNDRY_ANSWER_DEPLOYMENT") != "foundry-rag-answer-dev"
             or not re.fullmatch(r"[a-f0-9]{64}", fixture_sha256)
             or not re.fullmatch(r"synthetic-t22/[a-f0-9]{32}\.pdf", pin.name)
-            or blobs.account_name != "fdrt40" + scope.run_id
+            or blobs.account_name != names_for(scope.run_id).storage
             or blobs.url.rstrip("/") != settings["FOUNDRY_BLOB_ENDPOINT"].rstrip("/")):
         raise RecoveryError("unapproved synthetic PDF recovery profile")
     source_id, partition, job_id = pin.identity(scope)

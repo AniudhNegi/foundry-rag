@@ -4,6 +4,8 @@ import re
 from threading import BoundedSemaphore, Lock
 from wsgiref.simple_server import ServerHandler, WSGIRequestHandler, WSGIServer, make_server
 
+from .staging_names import names_for
+
 
 class ConcurrentHandler(WSGIRequestHandler):
     # Mirror stdlib request parsing with the correct multithreaded WSGI flag.
@@ -92,11 +94,13 @@ def trace_receipts_enabled(settings, host):
     run = settings.get("FOUNDRY_T42_QUERY_RUN", "")
     if not run:
         return False
-    if (not re.fullmatch(r"c41[a-z0-9]{5,9}", run)
-            or host != "0.0.0.0" or settings.get("FOUNDRY_LOCAL_BROWSER") == "1"
+    if not re.fullmatch(r"c41[a-z0-9]{5,9}", run):
+        raise ValueError("eight-worker mode requires exact private combined staging")
+    names = names_for(run)
+    if (host != "0.0.0.0" or settings.get("FOUNDRY_LOCAL_BROWSER") == "1"
             or settings.get("FOUNDRY_STAGE_OPERATION_LOGS") != "1"
-            or settings.get("FOUNDRY_COSMOS_ENDPOINT") != f"https://fdrt40-{run}.documents.azure.com"
-            or settings.get("FOUNDRY_SEARCH_ENDPOINT") != f"https://fdrt40-{run}.search.windows.net"):
+            or settings.get("FOUNDRY_COSMOS_ENDPOINT") != f"https://{names.cosmos}.documents.azure.com"
+            or settings.get("FOUNDRY_SEARCH_ENDPOINT") != f"https://{names.search}.search.windows.net"):
         raise ValueError("eight-worker mode requires exact private combined staging")
     return True
 

@@ -19,6 +19,7 @@ import jwt
 
 from .entra_api import EntraAccessTokens, guid
 from .t40_smoke import check_target
+from .staging_names import names_for
 
 _COLLECTION = "/v1/collections/synthetic-t22"
 _SHA = re.compile(r"[a-f0-9]{64}")
@@ -125,7 +126,8 @@ def validate_plan(plan):
         raise ValueError("exact reviewed batch identity required")
     for field in ("tenant", "audience", "client", "oid"):
         guid(identity[field])
-    name, group = f"fdrt40-{plan['run']}-api", f"fdrt40-{plan['run']}-proof"
+    names = names_for(plan["run"])
+    name, group = names.app("api"), names.resource_group
     host = plan["host"]
     if (not isinstance(host, str) or not re.fullmatch(
             re.escape(name) + r"\.internal\.[a-z0-9.-]+\.uksouth\.azurecontainerapps\.io", host)):

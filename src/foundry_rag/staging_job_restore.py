@@ -15,6 +15,7 @@ from .blob_ingress import ingestion_job_id, source_id
 from .contracts import digest
 from .cosmos_publication import cosmos_headers
 from .staging_recovery import RecoveryError, Scope
+from .staging_names import names_for
 
 
 def _canonical(row):
@@ -42,7 +43,7 @@ class JobPin:
                 or self.pipeline not in {"synthetic-t40-v1", "synthetic-t41-text-v1", "synthetic-t41-media-v1"}
                 or type(self.epoch) is not int or self.epoch < 1):
             raise RecoveryError("job does not match approved synthetic PDF scope")
-        source = source_id("fdrt40" + scope.run_id, self.name)
+        source = source_id(names_for(scope.run_id).storage, self.name)
         partition = digest("source", self.tenant, source)
         key = ingestion_job_id(self.tenant, source, self.version, self.pipeline, self.epoch)
         return source, partition, key
@@ -73,7 +74,7 @@ def restore_job(scope: Scope, pin: JobPin, *, expected_group, get_token,
     status, row = request("GET", original, read_headers(), None)
     expected = {"id": key, "sourceKey": partition, "tenant": pin.tenant,
                 "collection": "synthetic-t22", "source": source,
-                "policy": "synthetic-t22", "account": "fdrt40" + scope.run_id,
+                "policy": "synthetic-t22", "account": names_for(scope.run_id).storage,
                 "container": "inputs", "name": pin.name, "version": pin.version,
                 "etag": pin.etag, "pipeline": pin.pipeline, "reconcile_epoch": pin.epoch,
                 "ttl": -1}

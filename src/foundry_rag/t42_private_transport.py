@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Lock
 
 from .t40_smoke import check_target
+from .staging_names import names_for
 from .private_formats import validate_body
 
 _SHA = re.compile(r"[a-f0-9]{64}")
@@ -59,7 +60,8 @@ class PrivateTransport:
             raise ValueError("expected exact bounded combined run")
         fixtures = tuple(fixtures)
         guard_current_load_profile(run, fixtures)
-        name, group = f"fdrt40-{run}-api", f"fdrt40-{run}-proof"
+        names = names_for(run)
+        name, group = names.app("api"), names.resource_group
         if not re.fullmatch(re.escape(name) + r"\.internal\.[a-z0-9.-]+\.uksouth\.azurecontainerapps\.io", host):
             raise ValueError("expected exact private staging API")
         check_target(target, group=group, name=name, host=host, run=run)

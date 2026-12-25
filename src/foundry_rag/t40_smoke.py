@@ -6,6 +6,7 @@ from wsgiref.simple_server import make_server
 
 from .t22_console import ConsoleConnection, socket_factory
 from .t22_loopback import LocalServer, QuietHandler, app
+from .staging_names import names_for
 
 
 EXPECTED_TEXT = "Document D has a BM25 score of 1.29."
@@ -41,13 +42,18 @@ def make_pdf(line):
 
 
 def check_target(row, *, group, name, host, run):
+    names = names_for(run)
+    if ((group, name) != (names.resource_group, names.app("api"))
+            or not isinstance(host, str) or not re.fullmatch(
+                re.escape(name) + r"\.internal\.[a-z0-9.-]+\.uksouth\.azurecontainerapps\.io", host)):
+        raise ValueError("expected the exact synthetic API name and resource group")
     expected = (f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}"
                 f"/providers/Microsoft.App/containerApps/{name}")
     properties = row.get("properties") or {}
     ingress = (properties.get("configuration") or {}).get("ingress") or {}
     tags = row.get("tags") or {}
     environment_id = (f"/subscriptions/{SUBSCRIPTION}/resourceGroups/{group}"
-                   f"/providers/Microsoft.App/managedEnvironments/fdrt40-{run}")
+                   f"/providers/Microsoft.App/managedEnvironments/{names.aca_env}")
     expiry = datetime.fromisoformat(tags.get("expiresUtc", ""))
     if (row.get("id", "").casefold() != expected.casefold()
             or properties.get("environmentId", "").casefold() != environment_id.casefold()
@@ -64,8 +70,9 @@ class StagingConsole(ConsoleConnection):
     def __init__(self, run, host, *, connect=socket_factory):
         if not re.fullmatch(r"[a-z0-9]{8,12}", run):
             raise ValueError("invalid T40 run ID")
-        name = f"fdrt40-{run}-api"
-        group = f"fdrt40-{run}-proof"
+        names = names_for(run)
+        name = names.app("api")
+        group = names.resource_group
         if not re.fullmatch(re.escape(name) + r"\.internal\.[a-z0-9.-]+\.uksouth\.azurecontainerapps\.io", host):
             raise ValueError("expected the exact private T40 Container Apps host")
         self.host, self.worker, self.socket = host, name, None

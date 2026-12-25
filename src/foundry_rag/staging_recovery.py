@@ -10,6 +10,8 @@ import re
 from time import monotonic
 from typing import Protocol
 
+from .staging_names import names_for
+
 
 class RecoveryError(RuntimeError):
     """Unsafe or incomplete recovery proof."""
@@ -32,9 +34,9 @@ class Scope:
     def synthetic(cls, run_id):
         if not re.fullmatch(r"[a-z0-9]{8,12}", run_id):
             raise RecoveryError("invalid bounded run ID")
-        prefix = f"fdrt40-{run_id}"
-        return cls(run_id, f"{prefix}-proof", f"{prefix}-api",
-                   f"{prefix}-fn", prefix, prefix, prefix,
+        names = names_for(run_id)
+        return cls(run_id, names.resource_group, names.app("api"),
+                   names.function_app, names.bus, names.search, names.cosmos,
                    "synthetic-t22", f"synthetic-t43-{run_id}",
                    f"foundry-recovery-{run_id}")
 
