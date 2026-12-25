@@ -9,8 +9,8 @@ from hashlib import sha256
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/"scripts"))
 from t43_dual_package import (BASELINE,BEHAVIOR,checked_manifest,digest,hash_json,
-                              inspected_package,packing,unpacking,verify_package,package_blob_name,submit_candidate_once)
-from foundry_rag.t43_worker_upgrade import package_pin
+                              inspected_package,packing,unpacking,verify_package,package_blob_name,submit_candidate_once,zip_content_manifest)
+from foundry_rag.t43_worker_upgrade import package_pin,zip_content_manifest as runtime_zip_manifest
 
 
 class TestDualFrame(TestCase):
@@ -54,6 +54,8 @@ class TestDualFrame(TestCase):
             self.assertEqual(row["commit"],source)
             pin=package_pin(path,source,digest(path))
             self.assertEqual((row["queue_contract"],row["host_contract"]),(pin.queue_contract,pin.host_contract))
+            self.assertEqual((row["content_manifest_sha256"],row["file_count"]),(pin.content_manifest_sha256,pin.file_count))
+            self.assertEqual(zip_content_manifest(path.read_bytes(),source),runtime_zip_manifest(path.read_bytes(),source))
             self.assertEqual(package_blob_name(row),"upgrade-"+digest(path)+".zip")
         self.assertNotEqual(package_blob_name(manifest["baseline"]),package_blob_name(manifest["candidate"]))
 
@@ -86,6 +88,27 @@ class TestDualFrame(TestCase):
                    **dict.fromkeys(("one_execution_approved","old_worker_stopped","queue_drained","durable_drained",
                      "private_scm_verified","producer_writes_blocked","replay_dispatch_blocked",
                      "independent_cleanup_armed","budget_verified"),True)}
+        inventory="7"*64;resource=authority["worker_resource"]; common={"run":self.run,"manifest_sha256":inventory,"worker_resource":resource}
+        fence={**common,"api_resource":resource.split("/providers/")[0]+"/providers/Microsoft.App/containerApps/fdrt40-"+self.run+"-api",
+            "api_state":"Stopped","api_replicas":0,"git_active_executions":0,"replay_timer_disabled":True,
+            "reconcile_timer_disabled":True,"private_uploads_unavailable":True,"no_other_input_writer":True,"git_webhook_disabled":True,
+            "observed_epoch_ms":999000,"owner_approval_id":"Sentinel_"+"1"*32,
+            **dict.fromkeys(("api_readback_sha256","worker_settings_readback_sha256","git_execution_readback_sha256","input_writer_readback_sha256"),"9"*64)}
+        drain={**common,"maintenance_fence_sha256":hash_json(fence),"worker_state":"Stopped","observed_epoch_ms":999900,
+            "dead_letter":1,"baseline_dead_letter":1,**dict.fromkeys(("active","scheduled","transfer","transfer_dead_letter",
+            "durable_inflight","durable_queue_count","replay_outbox","nonterminal_ingestion"),0),
+            **dict.fromkeys(("worker_state_readback_sha256","broker_readback_sha256","durable_readback_sha256","outbox_readback_sha256"),"8"*64)}
+        deploy="11111111-1111-1111-1111-111111111111";etag="0xAbC";quoted='"'+etag+'"'
+        link={**common,"deployment_container":"fdrt40fn"+self.run+"/function-packages","active_verified":True,"complete":True,
+             "deployment_status":4,"deployment_event_id":deploy,"active_blob_name":deploy+".zip","deployment_package_bytes":old["bytes"],
+             "active_blob_etag":quoted,"etag_canonical_sha256":sha256(etag.encode()).hexdigest(),"etag_raw_sha256":sha256(quoted.encode()).hexdigest()}
+        baseline={"run":self.run,"manifest_sha256":inventory,"active_link":link,"active_link_sha256":hash_json(link),
+            "source_commit":old["commit"],"scanned_package_sha256":old["sha256"],"deployed_zip_sha256":"6"*64,
+            "deployed_bytes":old["bytes"],"content_manifest_sha256":old["content_manifest_sha256"],"file_count":old["file_count"],
+            "before_etag_raw":etag,"after_etag_raw":quoted,"before_etag_raw_sha256":sha256(etag.encode()).hexdigest(),
+            "after_etag_raw_sha256":sha256(quoted.encode()).hexdigest(),"observed_epoch_ms":999900}
+        authority.update(inventory_manifest_sha256=inventory,maintenance_fence=fence,maintenance_fence_sha256=hash_json(fence),
+            post_fence_drain=drain,post_fence_drain_sha256=hash_json(drain),baseline_package_readback=baseline,baseline_package_readback_sha256=hash_json(baseline))
         receipt=self.d/"submit-once"; calls=[]
         def send(*args):
             calls.append(args)
@@ -97,6 +120,20 @@ class TestDualFrame(TestCase):
             execute({**authority,"queue_drained":False})
         with self.assertRaisesRegex(ValueError,"cutoff"):
             execute(authority,clock=lambda:1200)
+        wrong={**baseline,"after_etag_raw":'"0xabc"',"after_etag_raw_sha256":sha256(b'"0xabc"').hexdigest()}
+        with self.assertRaisesRegex(ValueError,"ETag changed"):
+            execute({**authority,"baseline_package_readback":wrong,"baseline_package_readback_sha256":hash_json(wrong)})
+        bad={**drain,"observed_epoch_ms":998999}
+        with self.assertRaisesRegex(ValueError,"post-fence"):
+            execute({**authority,"post_fence_drain":bad,"post_fence_drain_sha256":hash_json(bad)})
+        with self.assertRaisesRegex(ValueError,"concrete"):
+            execute({k:v for k,v in authority.items() if not k.startswith("baseline_package_readback")})
+        legacy={**manifest,"schema":"t43-dual-worker-v1",
+                **{k:{n:v for n,v in manifest[k].items() if n not in ("content_manifest_sha256","file_count")} for k in ("baseline","candidate")}}
+        checked_manifest(legacy,hash_json(legacy),self.run,self.commit)
+        with self.assertRaisesRegex(ValueError,"requires protected"):
+            submit_candidate_once(self.new,legacy,hash_json(legacy),self.run,self.commit,authority,hash_json(authority),receipt,
+                                  submit=send,token_provider=lambda:"token",clock=lambda:1050)
         self.assertFalse(receipt.exists());self.assertEqual(calls,[])
         with self.assertRaises(TimeoutError):execute(authority)
         self.assertTrue(receipt.exists())

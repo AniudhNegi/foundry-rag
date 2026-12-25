@@ -42,7 +42,7 @@ class FoundryModelsTests(TestCase):
             self.assertNotIn("Alder", system["content"])
             self.assertEqual(json.loads(user["content"])["evidence"][0]["untrusted_text"], "Alder")
             self.assertNotIn(': ', user["content"])
-            self.assertEqual(body["max_completion_tokens"], 256)
+            self.assertEqual(body["max_completion_tokens"], 400)
             self.assertNotIn("tools", body)
             return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
                 {"quotes": [{"evidence_id": chunk.key, "quote": "invented"}]}
@@ -51,6 +51,42 @@ class FoundryModelsTests(TestCase):
         models = FoundryModels(self.config, lambda: "fake", post_json=post)
         self.assertTrue(answer("What?", (chunk,), authorize=lambda: scope,
                                choose_quotes=models.choose_quotes).abstained)
+
+    def test_four_source_quotes_preserve_quality_budget_and_exact_evidence(self):
+        sources = tuple(SourceVersion("t", f"note-{i}", "v1", "field", Modality.TEXT,
+                                      SourceState.ACTIVE) for i in range(4))
+        texts = tuple(f"Record {i}: the reviewed synthetic publication marker is ALDER-{i} "
+                      "and the approved recovery instruction is to verify the matching immutable "
+                      "source version before restoring publication." for i in range(4))
+        chunks = tuple(next(text_chunks(source, [line], limit=300, extractor_version="t",
+                                   chunker_version="v1")) for source, line in zip(sources, texts))
+        calls = []
+        def post(url, body, token, timeout):
+            calls.append(body)
+            self.assertEqual(body["max_completion_tokens"], 400)
+            request = json.loads(body["messages"][1]["content"])
+            self.assertEqual([(item["evidence_id"], item["untrusted_text"]) for item in request["evidence"]],
+                             [(chunk.key, chunk.text) for chunk in chunks])
+            return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
+                {"quotes": [{"evidence_id": chunk.key, "quote": chunk.text} for chunk in chunks]}
+            )}}]}
+        models = FoundryModels(self.config, lambda: "fake", post_json=post)
+        result = answer("What are the four publication markers and recovery instructions?",
+                        chunks, authorize=lambda: Scope("t", sources), choose_quotes=models.choose_quotes)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual([claim.quote for claim in result.claims], list(texts))
+        self.assertEqual([claim.evidence_id for claim in result.claims], [chunk.key for chunk in chunks])
+
+    def test_length_finish_reason_abstains_without_retry_even_with_valid_json(self):
+        calls = []
+        def post(*args):
+            calls.append(args[1])
+            return {"choices": [{"finish_reason": "length", "message": {"content":
+                    json.dumps({"quotes": [{"evidence_id": "a"*64, "quote": "Alder"}]})}}]}
+        models = FoundryModels(self.config, lambda: "fake", post_json=post)
+        self.assertEqual(models.choose_quotes(system_rule=SYSTEM_RULE, question="What?",
+                         evidence=({"evidence_id": "a"*64, "untrusted_text": "Alder"},)), [])
+        self.assertEqual(len(calls), 1)
 
     def test_rejects_other_hosts_and_header_injection(self):
         for endpoint in ("http://dev.openai.azure.com", "https://dev.openai.azure.com.other.test",

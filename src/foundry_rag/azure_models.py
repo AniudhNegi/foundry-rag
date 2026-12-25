@@ -50,7 +50,7 @@ def _post_json(url, body, token, timeout):
 
 _DEPLOYMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _ENDPOINT = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.openai\.azure\.com/?")
-_ANSWER_MAX_COMPLETION_TOKENS = 256
+_ANSWER_MAX_COMPLETION_TOKENS = 400
 
 
 @dataclass(frozen=True)
@@ -184,8 +184,10 @@ class FoundryModels:
         if len(message.encode("utf-8")) > 128000:
             raise ValueError("Foundry evidence request exceeds size limit")
         payload = self._call("chat/completions", {
-            # Four short extractive quotes fit within this response budget. The
-            # caller still verifies every returned byte against authorized text.
+            # Preserve the reviewed quality budget: four quotes carry four
+            # opaque 64-character IDs and text, so a smaller cap can truncate
+            # a valid answer. A cap is not a latency guarantee; never retry a
+            # truncated result. The caller still verifies every quote.
             "model": self.config.answer_deployment,
             "max_completion_tokens": _ANSWER_MAX_COMPLETION_TOKENS,
             "response_format": {"type": "json_object"},
