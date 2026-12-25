@@ -102,3 +102,40 @@ its deletion is part of the protected stack teardown. GitHub App/key
 revocation is independently required; soft-deleted vault metadata may
 remain for its seven-day retention. The alternative still needs exact
 owner scope approval and a fresh budget check before use.
+
+## Meaningful Azure resource naming (D12 onward)
+
+The approved D12 naming profile is `meaningful-v1`, selected only for the
+exact synthetic staging run ID `c41f23d12`. The legacy profile still resolves
+all earlier reviewed run IDs, including D11, exactly as before. New runs must
+be explicitly reviewed for the profile, and the resolved names must be
+used consistently by ARM/Bicep, inventory, role scopes, private endpoints,
+package publisher, runtime validation and teardown. Do not rename existing
+resources in place. Persistent project resources and standard Azure private
+DNS zone names stay unchanged.
+
+| Purpose | D12 resource name |
+| --- | --- |
+| Staging proof group | `foundry-rag-stg-d12-proof` |
+| Managed infrastructure group | `foundry-rag-stg-d12-infra` |
+| Virtual network | `foundry-rag-stg-d12-vnet` |
+| Container Apps environment | `foundry-rag-stg-d12-apps` |
+| API container app | `foundry-rag-stg-d12-api` |
+| Function worker | `foundry-rag-stg-d12-worker-fn-64010` |
+| Registry | `fdragstgd12acr64010` |
+| Document storage | `fdragstgd12docs64010` |
+| Functions storage | `fdragstgd12func64010` |
+| Search | `foundry-rag-stg-d12-search-64010` |
+| Cosmos DB | `foundry-rag-stg-d12-cosmos-64010` |
+| Service Bus | `foundry-rag-stg-d12-bus-64010` |
+| Fixture vault | `frg-stg-d12-kv-64010` |
+
+Names subject to lowercase/alphanumeric or length constraints use compact
+formats and a deterministic collision-avoidance suffix. Human-readable names
+include the project, environment, run, and function. The suffix is not a
+security boundary or a substitute for exact authorization and manifest IDs.
+For future runs, verify provider naming restrictions, global availability,
+compiled template and manifest fingerprints, all exact-scoped identity and
+role links, private DNS, package pins, and matching teardown scopes before
+reviewing any paid launch. D12 has no fresh paid-run authorization at this
+point; naming implementation and validation are strictly offline.
