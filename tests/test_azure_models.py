@@ -41,6 +41,8 @@ class FoundryModelsTests(TestCase):
             self.assertIn(SYSTEM_RULE, system["content"])
             self.assertNotIn("Alder", system["content"])
             self.assertEqual(json.loads(user["content"])["evidence"][0]["untrusted_text"], "Alder")
+            self.assertNotIn(': ', user["content"])
+            self.assertEqual(body["max_completion_tokens"], 256)
             self.assertNotIn("tools", body)
             return {"choices": [{"finish_reason": "stop", "message": {"content": json.dumps(
                 {"quotes": [{"evidence_id": chunk.key, "quote": "invented"}]}

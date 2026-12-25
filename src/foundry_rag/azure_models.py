@@ -50,6 +50,7 @@ def _post_json(url, body, token, timeout):
 
 _DEPLOYMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}")
 _ENDPOINT = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.openai\.azure\.com/?")
+_ANSWER_MAX_COMPLETION_TOKENS = 256
 
 
 @dataclass(frozen=True)
@@ -175,11 +176,18 @@ class FoundryModels:
             raise ValueError("unexpected answer rules")
         # Keep retrieved text out of the system role. The answer module checks
         # each returned quote and evidence ID against currently authorized data.
-        message = json.dumps({"question": question, "evidence": evidence}, ensure_ascii=False)
+        # The provider sees the same structured values with fewer prompt bytes.
+        # Compact JSON is especially useful when the bounded evidence pool is
+        # near its limit and does not change quote or authorization validation.
+        message = json.dumps({"question": question, "evidence": evidence},
+                             ensure_ascii=False, separators=(",", ":"))
         if len(message.encode("utf-8")) > 128000:
             raise ValueError("Foundry evidence request exceeds size limit")
         payload = self._call("chat/completions", {
-            "model": self.config.answer_deployment, "max_completion_tokens": 400,
+            # Four short extractive quotes fit within this response budget. The
+            # caller still verifies every returned byte against authorized text.
+            "model": self.config.answer_deployment,
+            "max_completion_tokens": _ANSWER_MAX_COMPLETION_TOKENS,
             "response_format": {"type": "json_object"},
             "messages": [
                 {"role": "system", "content": SYSTEM_RULE +
