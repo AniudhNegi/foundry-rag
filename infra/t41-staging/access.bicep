@@ -22,7 +22,60 @@ param githubCommit string = ''
 param workerDigest string = ''
 param pipelineVersion string = 'synthetic-t41-media-v1'
 
-var prefix = 'fdrt40-${runId}'
+// Exact D12-only name policy; inline to preserve legacy ARM resource arrays.
+// Verified against foundry_rag.staging_names by offline parity tests.
+var names = runId == 'c41f23d12' ? {
+  prefix: 'foundry-rag-stg-d12'
+  network: 'foundry-rag-stg-d12-vnet'
+  registry: 'fdragstgd12acr64010'
+  inputs: 'fdragstgd12docs64010'
+  functionStorage: 'fdragstgd12func64010'
+  search: 'foundry-rag-stg-d12-search-64010'
+  cosmos: 'foundry-rag-stg-d12-cosmos-64010'
+  bus: 'foundry-rag-stg-d12-bus-64010'
+  relay: 'foundry-rag-stg-d12-relay-64010'
+  speech: 'foundry-rag-stg-d12-speech-64010'
+  ocr: 'foundry-rag-stg-d12-ocr-64010'
+  functionApp: 'foundry-rag-stg-d12-worker-fn-64010'
+  functionPlan: 'foundry-rag-stg-d12-fn-plan'
+  apps: 'foundry-rag-stg-d12-apps'
+  topic: 'foundry-rag-stg-d12-blob-events'
+  vault: 'frg-stg-d12-kv-64010'
+  apiIdentity: 'foundry-rag-stg-d12-api-id'
+  workerIdentity: 'foundry-rag-stg-d12-worker-id'
+  readerIdentity: 'foundry-rag-stg-d12-acr-reader-id'
+  writerIdentity: 'foundry-rag-stg-d12-acr-writer-id'
+  publishIdentity: 'foundry-rag-stg-d12-publish-gh-id'
+  teardownIdentity: 'foundry-rag-stg-d12-teardown-gh-id'
+  dnsLink: 'foundry-rag-stg-d12-vnet-link'
+  pePrefix: 'foundry-rag-stg-d12-pe'
+} : {
+  prefix: 'fdrt40-${runId}'
+  network: 'fdrt40-${runId}'
+  registry: 'fdrt40${runId}'
+  inputs: 'fdrt40${runId}'
+  functionStorage: 'fdrt40fn${runId}'
+  search: 'fdrt40-${runId}'
+  cosmos: 'fdrt40-${runId}'
+  bus: 'fdrt40-${runId}'
+  relay: 'fdrt40-${runId}-relay'
+  speech: 'fdrt40-${runId}-speech'
+  ocr: 'fdrt40-${runId}-ocr'
+  functionApp: 'fdrt40-${runId}-fn'
+  functionPlan: 'fdrt40-${runId}-fn'
+  apps: 'fdrt40-${runId}'
+  topic: 'fdrt40-${runId}-blob'
+  vault: 'fdrt41kv${runId}'
+  apiIdentity: 'fdrt40-${runId}-api'
+  workerIdentity: 'fdrt40-${runId}-worker'
+  readerIdentity: 'fdrt40-${runId}-reader'
+  writerIdentity: 'fdrt40-${runId}-writer'
+  publishIdentity: 'fdrt40-${runId}-publish-gh'
+  teardownIdentity: 'fdrt40-${runId}-teardown-gh'
+  dnsLink: 'fdrt40-${runId}'
+  pePrefix: 'fdrt40-${runId}'
+}
+var prefix = names.prefix
 var location = 'uksouth'
 var tags = { purpose: 'foundry-rag-synthetic-t41', smokeRun: runId, expiresUtc: expiresUtc }
 var recovery = deployApproved && recoveryApproved && deadLetterNetworkVerified
@@ -31,16 +84,16 @@ var blobOwner = 'b7e6dc6d-f1e8-4753-8033-0f276bb0955b'
 var blobWriter = 'ba92f5b4-2d11-453d-a403-e96b0029c9fe'
 var queueWriter = '974c5e8b-45b9-4653-ba55-5f855dd0fb88'
 
-resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = { name: 'fdrt40${runId}' }
+resource storage 'Microsoft.Storage/storageAccounts@2023-05-01' existing = { name: names.inputs }
 resource blobs 'Microsoft.Storage/storageAccounts/blobServices@2023-05-01' existing = { parent: storage, name: 'default' }
-resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-05-15' existing = { name: prefix }
-resource worker 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-worker' }
-resource api 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-api' }
-resource reader 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: '${prefix}-reader' }
-resource topic 'Microsoft.EventGrid/systemTopics@2022-06-15' existing = { name: '${prefix}-blob' }
-resource network 'Microsoft.Network/virtualNetworks@2024-05-01' existing = { name: prefix }
+resource cosmos 'Microsoft.DocumentDB/databaseAccounts@2024-05-15' existing = { name: names.cosmos }
+resource worker 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: names.workerIdentity }
+resource api 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: names.apiIdentity }
+resource reader 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' existing = { name: names.readerIdentity }
+resource topic 'Microsoft.EventGrid/systemTopics@2022-06-15' existing = { name: names.topic }
+resource network 'Microsoft.Network/virtualNetworks@2024-05-01' existing = { name: names.network }
 resource zone 'Microsoft.Network/privateDnsZones@2020-06-01' existing = { name: 'privatelink.queue.${environment().suffixes.storage}' }
-resource apps 'Microsoft.App/managedEnvironments@2025-01-01' existing = { name: prefix }
+resource apps 'Microsoft.App/managedEnvironments@2025-01-01' existing = { name: names.apps }
 
 resource failed 'Microsoft.Storage/storageAccounts/blobServices/containers@2023-05-01' = if (recovery) {
   parent: blobs
@@ -64,7 +117,7 @@ resource workerQueue 'Microsoft.Authorization/roleAssignments@2022-04-01' = if (
   properties: { principalId: worker.properties.principalId, principalType: 'ServicePrincipal', roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', queueWriter) }
 }
 resource queueEndpoint 'Microsoft.Network/privateEndpoints@2024-05-01' = if (recovery) {
-  name: '${prefix}-input-queue'
+  name: '${names.pePrefix}-input-queue'
   location: location
   tags: tags
   properties: {
@@ -110,12 +163,12 @@ resource gitJob 'Microsoft.App/jobs@2025-01-01' = if (github) {
       replicaTimeout: 600
       replicaRetryLimit: 0
       manualTriggerConfig: { parallelism: 1, replicaCompletionCount: 1 }
-      registries: [{ server: 'fdrt40${runId}.azurecr.io', identity: reader.id }]
+      registries: [{ server: '${names.registry}.azurecr.io', identity: reader.id }]
     }
     template: {
       containers: [{
         name: 'git-fixture'
-        image: 'fdrt40${runId}.azurecr.io/foundry-worker@${workerDigest}'
+        image: '${names.registry}.azurecr.io/foundry-worker@${workerDigest}'
         command: ['python3', '-m', 'foundry_rag.t41_git_fixture']
         resources: { cpu: json('0.25'), memory: '0.5Gi' }
         env: [
@@ -129,9 +182,9 @@ resource gitJob 'Microsoft.App/jobs@2025-01-01' = if (github) {
           { name: 'FOUNDRY_GIT_CONNECTIONS', value: githubConnections }
           { name: 'FOUNDRY_GITHUB_APP_ID', value: githubAppId }
           { name: 'FOUNDRY_GITHUB_APP_PEM_REF', value: githubAppPemRef }
-          { name: 'FOUNDRY_BLOB_ENDPOINT', value: 'https://fdrt40${runId}.blob.${environment().suffixes.storage}' }
-          { name: 'FOUNDRY_COSMOS_ENDPOINT', value: 'https://${prefix}.documents.azure.com' }
-          { name: 'FOUNDRY_SEARCH_ENDPOINT', value: 'https://${prefix}.search.windows.net' }
+          { name: 'FOUNDRY_BLOB_ENDPOINT', value: 'https://${names.inputs}.blob.${environment().suffixes.storage}' }
+          { name: 'FOUNDRY_COSMOS_ENDPOINT', value: 'https://${names.cosmos}.documents.azure.com' }
+          { name: 'FOUNDRY_SEARCH_ENDPOINT', value: 'https://${names.search}.search.windows.net' }
           { name: 'FOUNDRY_SEARCH_INDEX', value: 'synthetic-t22' }
           { name: 'FOUNDRY_OPENAI_ENDPOINT', value: 'https://${toLower(foundryName)}.openai.azure.com' }
           { name: 'FOUNDRY_EMBEDDING_DEPLOYMENT', value: 'foundry-rag-embedding-dev' }
