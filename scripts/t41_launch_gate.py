@@ -8,6 +8,7 @@ from t40_check_preview import check
 from t40_launch_gate import BUDGET, money, verify_ci, verify_cleanup
 from t41_inventory import CombinedStagingRun, FiveModalityStagingRun, reviewed
 from t43_dual_package import checked_manifest, hash_json
+from staging_names import D12_RUN, names_for
 
 HEX = re.compile(r"[a-f0-9]{64}")
 ACCESS = {
@@ -211,6 +212,16 @@ def verify_d09_liability(cost, approval, now, run, pin, commit, posted, unsettle
 
 def verify_cost(cost, approval, now, run, pin, commit):
     """Reserve all outstanding charges and the approved whole-test amount."""
+    # D12 naming was approved, not a paid run or a new project cap. Do not
+    # let historical generic five-input allowances or D11 reconciliation
+    # authorize the renamed namespace. A separate reviewed fresh D12 budget
+    # and D11 liability policy must be implemented before its first write.
+    if run.run_id == D12_RUN:
+        names = names_for(D12_RUN)
+        if (not isinstance(run, FiveModalityStagingRun) or run.stack != names.prefix
+                or run.resource_group != names.resource_group):
+            raise ValueError("D12 exact meaningful five-input scope required")
+        raise ValueError("D12 paid staging is not authorized: exact D08/D09 approvals cannot be reused; fresh independently reviewed budget and liability policy required")
     if cost.get("currency") != "INR" or not timedelta(0) <= now - utc(cost["observed_at"]) <= timedelta(minutes=30):
         raise ValueError("refresh actual INR spend")
     if (approval.get("run") != run.run_id or approval.get("manifest_sha256") != pin

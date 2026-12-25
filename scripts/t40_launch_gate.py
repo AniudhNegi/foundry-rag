@@ -9,6 +9,7 @@ import re
 from t22_deadline import utc
 from t40_check_preview import check
 from t40_teardown import reviewed
+from staging_names import D12_RUN, names_for
 
 
 OWNER = 69972736
@@ -54,6 +55,11 @@ def verify_cost(cost, now):
 
 
 def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receipt, now, *, workflow_name='T40 protected staging teardown', environment_name='t40-private-teardown'):
+    if run.run_id == D12_RUN:
+        names = names_for(D12_RUN)
+        if (workflow_name != "T41 protected staging teardown" or environment_name != "t41-private-teardown"
+                or run.stack != names.prefix or run.resource_group != names.resource_group):
+            raise ValueError("D12 requires exact meaningful T41 teardown scope")
     if (type(environment_id) is not int or environment_id <= 0
             or workflow.get("head_sha") != commit
             or workflow.get("head_branch") != "main"
@@ -83,6 +89,8 @@ def verify_cleanup(run, pin, commit, workflow, approvals, environment_id, receip
 def foundation_ready(manifest, pin, commit, evidence, now):
     now = utc(now)
     run, _ = reviewed(manifest, pin)
+    if run.run_id == D12_RUN:
+        raise ValueError("D12 is not authorized through the historical T40 paid launch gate")
     if utc(run.cleanup) - utc(run.started) > timedelta(hours=2):
         raise ValueError("cleanup must start within the approved two hours")
     verify_ci(commit, evidence["ci"])

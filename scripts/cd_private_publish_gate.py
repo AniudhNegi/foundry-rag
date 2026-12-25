@@ -11,6 +11,7 @@ from zipfile import BadZipFile
 
 from foundry_rag.cd_dry_run import _MAX_RECEIPT, _object, _read_receipt, main as dry_run
 from t43_dual_package import checked_manifest, inspected_package
+from foundry_rag.staging_names import names_for
 
 
 def _environment_receipt(env, name):
@@ -28,13 +29,25 @@ def _digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
+def protected_run(relay):
+    d12_route = "sb://" + names_for("c41f23d12").relay + ".servicebus.windows.net/release"
+    if relay == d12_route:
+        run = "c41f23d12"
+    else:
+        route = re.fullmatch(r"sb://fdrt40-(c41f[a-z0-9]{4,8})-relay\.servicebus\.windows\.net/release", relay)
+        if route is None or route[1] == "c41f23d12":
+            raise ValueError("CD requires the protected five-modality staging route")
+        run = route[1]
+    if relay != "sb://" + names_for(run).relay + ".servicebus.windows.net/release":
+        raise ValueError("CD Relay does not match exact staging profile")
+    return run
+
+
 def gate(env):
     root = Path(env["RUNNER_TEMP"])
     source = env["GITHUB_SHA"]
     relay = env["RELAY_ADDRESS"]
-    route = re.fullmatch(r"sb://fdrt40-(c41f[a-z0-9]{4,8})-relay\.servicebus\.windows\.net/release", relay)
-    if route is None:
-        raise ValueError("CD requires the protected five-modality staging route")
+    run = protected_run(relay)
     request = _environment_receipt(env, "CD_REQUEST")
     authority = _environment_receipt(env, "CD_AUTHORITY")
     if sha256(env["CD_AUTHORITY"].encode("utf-8")).hexdigest() != env["CD_AUTHORITY_SHA"]:
@@ -46,7 +59,7 @@ def gate(env):
         raise ValueError("CD promotion must target this protected source and Relay")
 
     manifest = _read_receipt(root / "dual-package-manifest.json", set())
-    baseline, candidate = checked_manifest(manifest, authority.pop("dual_manifest_sha256", None), route[1], source)
+    baseline, candidate = checked_manifest(manifest, authority.pop("dual_manifest_sha256", None), run, source)
     package = inspected_package(root / "released-package.zip", source,
                                 _digest(root / "candidate-package-scan.log"))
     rollback_package = _environment_receipt(env, "CD_ROLLBACK_PACKAGE")
