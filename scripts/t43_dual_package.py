@@ -14,6 +14,7 @@ import re
 import tempfile
 import time
 import os
+import sys
 from zipfile import ZipFile, BadZipFile
 
 MAX_ZIP = 32 * 1024 * 1024
@@ -289,6 +290,17 @@ def package_blob_name(item):
     return "upgrade-"+item["sha256"]+".zip"
 
 
+def _staging_names(run):
+    # The protected publisher downloads the exact independently pinned
+    # standalone resolver. Source-tree callers resolve the same module.
+    if Path(__file__).with_name("staging_names.py").is_file():
+        from staging_names import names_for
+    else:
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+        from foundry_rag.staging_names import names_for
+    return names_for(run)
+
+
 def checked_upgrade_evidence(authority,old,expected,observed):
     """Protected remote candidate submission requires actual pinned readback chain.
 
@@ -302,7 +314,11 @@ def checked_upgrade_evidence(authority,old,expected,observed):
         require(hash_json(row)==authority.get(name+"_sha256"),"concrete evidence pin mismatch")
     run=expected["run"];resource=expected["worker_resource"]; inventory=authority.get("inventory_manifest_sha256","")
     require(SHA.fullmatch(inventory),"exact staging inventory pin missing")
-    app=resource.split("/providers/")[0]+"/providers/Microsoft.App/containerApps/fdrt40-"+run+"-api"
+    names=_staging_names(run)
+    group=f"/subscriptions/9c5ce900-1547-42c5-b5ad-a0cd9d5e13d9/resourceGroups/{names.resource_group}"
+    require(resource==group+"/providers/Microsoft.Web/sites/"+names.function_app,
+            "maintenance worker target differs from exact staging name")
+    app=group+"/providers/Microsoft.App/containerApps/"+names.app("api")
     common={"run":run,"manifest_sha256":inventory,"worker_resource":resource}
     for row in (fence,drain):
         require(all(row.get(k)==v for k,v in common.items()),"maintenance evidence target differs")
@@ -330,7 +346,7 @@ def checked_upgrade_evidence(authority,old,expected,observed):
             "actual post-fence drain/stopped readback missing or expired")
     link=baseline.get("active_link")
     require(isinstance(link,dict) and all(link.get(k)==v for k,v in common.items())
-            and link.get("deployment_container")=="fdrt40fn"+run+"/function-packages"
+            and link.get("deployment_container")==names.host_storage+"/function-packages"
             and baseline.get("run")==run and baseline.get("manifest_sha256")==inventory
             and baseline.get("source_commit")==old["commit"] and baseline.get("scanned_package_sha256")==old["sha256"]
             and SHA.fullmatch(baseline.get("deployed_zip_sha256",""))
@@ -359,9 +375,10 @@ def submit_candidate_once(path,manifest,pin,run,source,authority,authority_pin,r
     require(manifest["schema"]=="t43-dual-worker-v2","candidate submission requires protected scanned content manifest v2")
     require(hash_json(authority)==authority_pin and SHA.fullmatch(authority_pin),
             "upgrade authority pin mismatch")
+    names=_staging_names(run)
     expected={"run":run,"source":source,"dual_manifest_sha256":pin,
               "old_package_sha256":old["sha256"],"candidate_package_sha256":new["sha256"],
-              "worker_resource":f"/subscriptions/9c5ce900-1547-42c5-b5ad-a0cd9d5e13d9/resourceGroups/fdrt40-{run}-proof/providers/Microsoft.Web/sites/fdrt40-{run}-fn"}
+              "worker_resource":f"/subscriptions/9c5ce900-1547-42c5-b5ad-a0cd9d5e13d9/resourceGroups/{names.resource_group}/providers/Microsoft.Web/sites/{names.function_app}"}
     require(all(authority.get(k)==v for k,v in expected.items())
             and all(authority.get(k) is True for k in ("one_execution_approved","old_worker_stopped",
                 "queue_drained","durable_drained","private_scm_verified","producer_writes_blocked",

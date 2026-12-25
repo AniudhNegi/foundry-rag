@@ -145,7 +145,14 @@ def submit_private_push(package, package_sha, run_id, expires, token_provider, *
         data = stream.read(MAX_ZIP + 1)
     if not 0 < len(data) <= MAX_ZIP or hashlib.sha256(data).hexdigest() != package_sha:
         raise ValueError("private package digest mismatch")
-    host = f"fdrt40-{run_id}-fn.scm.azurewebsites.net"
+    # In the private publisher the shared module is independently hash-pinned
+    # and downloaded alongside this script, not inferred from the registry.
+    if Path(__file__).with_name("staging_names.py").is_file():
+        from staging_names import names_for
+    else:
+        sys.path.insert(0, str(ROOT / "src"))
+        from foundry_rag.staging_names import names_for
+    host = names_for(run_id).function_app + ".scm.azurewebsites.net"
     ips = {ipaddress.ip_address(result[4][0]) for result in resolve(host, 443, type=socket.SOCK_STREAM)}
     if len(ips) != 1 or not all(ip in SCM_ENDPOINT_SUBNET for ip in ips):
         raise ValueError("SCM DNS did not resolve to exactly one private endpoint address")

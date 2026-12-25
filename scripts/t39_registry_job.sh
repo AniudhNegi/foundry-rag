@@ -14,9 +14,29 @@ registry=$3
 expires=$4
 receipt=$5
 receipt_digest=$6
+base=$(cd -- "$(dirname -- "$0")" && pwd)
 case "${FOUNDRY_STAGING_PROOF:-t39}" in
   t39) registry_pattern='^fdrt39p[a-z0-9]{8,14}$';;
-  t40) registry_pattern='^fdrt40[a-z0-9]{8,12}$';;
+  t40)
+    registry_pattern='^fdrt40[a-z0-9]{8,12}$'
+    # D12 cannot inherit the legacy registry spelling. An explicit exact
+    # reviewed run is required for the new registry. No registry-name reverse
+    # parsing or broad friendly-name regex is permitted.
+    if [[ -n "${FOUNDRY_STAGING_RUN:-}" ]]; then
+      expected=$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$base:$base/../src" python3 -c '
+from sys import argv
+try:
+    from staging_names import names_for
+except ModuleNotFoundError:
+    from foundry_rag.staging_names import names_for
+print(names_for(argv[1]).registry)
+' "$FOUNDRY_STAGING_RUN")
+      [[ "$registry" == "$expected" ]] || exit 2
+      registry_pattern="^${expected}$"
+    elif [[ "$registry" == fdrt40c41f23d12 ]]; then
+      exit 2
+    fi
+    ;;
   *) exit 2;;
 esac
 if [[ ! "$mode" =~ ^(publish|readback)$ ||
@@ -35,7 +55,6 @@ require_window() {
     return 1
   fi
 }
-base=$(cd -- "$(dirname -- "$0")" && pwd)
 require_window
 # Verify the independent receipt before requesting a registry credential.
 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$base" python3 -c '

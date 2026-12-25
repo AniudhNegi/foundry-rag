@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import re
 
 from foundry_rag.staging_recovery import RecoveryError, QueueState
+from foundry_rag.staging_names import names_for
 from t22_deadline import utc
 from t40_teardown import same_expiration
 from t41_inventory import reviewed
@@ -29,12 +30,13 @@ class RevisionStage:
         self.private_observe, self.now = private_observe, now
         self.base = (f"/subscriptions/{self.run.subscription}/resourceGroups/"
                      f"{self.run.resource_group}/providers/")
-        self.app = self.run.stack + "-api"
-        self.function = self.run.stack + "-fn"
+        self.names = names_for(self.run.run_id)
+        self.app = self.names.app("api")
+        self.function = self.names.function_app
         self.app_id = self.base + "Microsoft.App/containerApps/" + self.app
         self.function_id = self.base + "Microsoft.Web/sites/" + self.function
         self.queue_id = (self.base + "Microsoft.ServiceBus/namespaces/"
-                         + self.run.stack + "/queues/blob-ingest")
+                         + self.names.bus + "/queues/blob-ingest")
         resources = {r["id"].casefold() for entries in stages.values() for r in entries}
         if not all(r.casefold() in resources for r in
                    (self.app_id, self.function_id, self.queue_id)):
@@ -130,7 +132,7 @@ class RevisionStage:
         if len(containers) != 1 or containers[0]["name"] != "api":
             raise RecoveryError("unexpected revision containers")
         container = containers[0]
-        expected_image = f"fdrt40{self.run.run_id}.azurecr.io/foundry-api@{digest}"
+        expected_image = f"{self.names.registry}.azurecr.io/foundry-api@{digest}"
         index_values = [e.get("value") for e in container.get("env", [])
                         if e.get("name") == "FOUNDRY_SEARCH_INDEX"]
         if (container.get("image") != expected_image or index_values != [index]
@@ -218,7 +220,7 @@ class RevisionStage:
             recovery_index = "synthetic-t43-" + self.run.run_id
         self._app_cli("revision", "set-mode", "--mode", "multiple", write=True)
         self._set_traffic(known_good_revision)
-        candidate_image = f"fdrt40{self.run.run_id}.azurecr.io/foundry-api@{candidate_digest}"
+        candidate_image = f"{self.names.registry}.azurecr.io/foundry-api@{candidate_digest}"
         self._app_cli("revision", "copy", "--from-revision", known_good_revision,
                       "--revision-suffix", _SUFFIX, "--image", candidate_image, *env_args, write=True)
         candidate_props = self._revision(self.candidate, candidate_digest, recovery_index)
