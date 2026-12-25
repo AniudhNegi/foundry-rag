@@ -198,10 +198,22 @@ class TestProtectedDualPolicy(TestCase):
             r["type"] for r in module["resources"]})
         code=module["variables"]["acrBoot"]
         subprocess.run(["bash","-n"],input=code,text=True,check=True)
-        for text in ("fdrt40c41f", "dual-package-manifest.json", "t43_dual_package.py split",
+        for text in ('[[ "$run" =~ ^c41f[a-z0-9]{4,8}$ ]]', "dual-package-manifest.json", "t43_dual_package.py split",
                      'for role in baseline candidate', "--overwrite false", "verified-baseline-package.zip",
                      "candidate-not-submitted", "released-package.zip"):
             self.assertIn(text,code)
+        # Exact source-pinned name policy must be verified before resolving
+        # the registry, host storage and dual-package target. Never infer a
+        # run from an uncontrolled registry string.
+        lookup='curl -fsS --max-time 45 "https://raw.githubusercontent.com/AniudhNegi/foundry-rag/$SOURCE/src/foundry_rag/staging_names.py" -o staging_names.py'
+        pin=r"""printf '%s  %s\n' "$STAGING_NAMES_SHA" staging_names.py | sha256sum --check --strict"""
+        registry='names_for(os.environ["FOUNDRY_STAGING_RUN"]).registry'
+        storage='names_for(os.environ["FOUNDRY_STAGING_RUN"]).host_storage'
+        self.assertTrue(code.index(lookup)<code.index(pin)<code.index(registry)<code.index(storage)<code.index("t43_dual_package.py split"))
+        self.assertIn('[[ "$FOUNDRY_STAGING_RUN" =~ ^[a-z0-9]{8,12}$ && "$STAGING_NAMES_SHA" =~ ^[a-f0-9]{64}$ ]]',code)
+        self.assertIn('run="$FOUNDRY_STAGING_RUN"',code)
+        self.assertIn("submit-private verified-baseline-package.zip",code)
+        self.assertNotIn("${REGISTRY#fdrt40}",code)
         self.assertNotIn("submit-private verified-candidate-package.zip",code)
         self.assertEqual(code.count("t43_dual_package.py split"),1)
         params=template["parameters"]

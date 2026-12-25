@@ -70,7 +70,14 @@ class TestT40PackageWire(unittest.TestCase):
         module, = t["resources"]
         self.assertIs(module["properties"]["parameters"]["stagingSmoke"]["value"], True)
         nested = module["properties"]["template"]
-        self.assertIn("-relay", nested["variables"]["relayName"])
+        self.assertEqual(nested["variables"]["relayName"], "[if(parameters('stagingSmoke'), variables('names').relay, variables('name'))]")
+        # Exact D12 route and legacy formatter remain bound in the compiled map.
+        name_map = nested["variables"]["names"]
+        self.assertIn("'relay', 'foundry-rag-stg-d12-relay-64010'", name_map)
+        self.assertIn("'relay', format('fdrt40-{0}-relay', parameters('runId'))", name_map)
+        from foundry_rag.staging_names import names_for
+        self.assertEqual(names_for("c41f23d11").relay, "fdrt40-c41f23d11-relay")
+        self.assertEqual(names_for("c41f23d12").relay, "foundry-rag-stg-d12-relay-64010")
         for r in nested["resources"]:
             if r["type"] in ("Microsoft.Network/virtualNetworks", "Microsoft.Resources/deployments"):
                 self.assertIn("not(parameters('stagingSmoke'))", r["condition"])
