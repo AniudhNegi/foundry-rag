@@ -1,10 +1,13 @@
 from dataclasses import replace
 import json
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, Lock
 from unittest import TestCase
 
-from foundry_rag.azure_search import AzureSearch, SearchConfig, SearchError
+from foundry_rag.azure_search import AzureSearch, SearchConfig, SearchError, _BoundedSearchBranches
 from foundry_rag.contracts import Chunk, Citation, Modality, SourceState, SourceVersion
 from foundry_rag.retrieval import Scope
+from foundry_rag.operations import observe_with, operation
 from foundry_rag.retrieval_eval import RankingCase, evaluate_rankings
 
 
@@ -37,7 +40,9 @@ class AzureSearchTests(TestCase):
         result = client.retrieve("lookup", authorize=lambda: self.scope, embed_query=lambda q: [1, 2])
         self.assertEqual(len(result.evidence), 1)
         self.assertEqual(result.evidence[0].citation.page, 3)
-        lexical, dense = payloads
+        self.assertEqual(len(payloads), 2)
+        lexical = next(p for p in payloads if "search" in p)
+        dense = next(p for p in payloads if "vectorQueries" in p)
         self.assertEqual(lexical["search"], "lookup")
         self.assertEqual(lexical["filter"], dense["filter"])
         self.assertIn("team''s-policy", dense["filter"])
@@ -75,10 +80,86 @@ class AzureSearchTests(TestCase):
 
         client = AzureSearch(self.config, lambda: "synthetic", post_json=post)
         with self.assertRaises(SearchError):
-            client.retrieve("lookup", authorize=lambda: self.scope,
-                            embed_query=lambda q: self.fail("unexpected embed"))
-        self.assertEqual(len(sent), 1)
-        self.assertIn("filter", sent[0])
+            client.retrieve("lookup", authorize=lambda: self.scope, embed_query=lambda q: [1, 2])
+        # Both independently started branches may fail. Neither is retried.
+        self.assertEqual(len(sent), 2)
+        self.assertEqual(sent[0]["filter"], sent[1]["filter"])
+        self.assertTrue(all("filter" in body for body in sent))
+
+    def test_bm25_overlaps_embedding_and_preserves_trace_context(self):
+        gate = Barrier(2, timeout=2)
+        trace_rows = []
+        payloads = []
+        def post(url, body, token, timeout):
+            payloads.append(body)
+            if "search" in body:
+                gate.wait()
+            return {"value": [self.row()]}
+        def embed(question):
+            with operation("embed"):
+                gate.wait()
+                return [1, 2]
+        client = AzureSearch(self.config, lambda: "synthetic", post_json=post)
+        with observe_with(trace_rows.append):
+            with operation("query"):
+                with operation("retrieve"):
+                    found = client.retrieve("lookup", authorize=lambda: self.scope, embed_query=embed)
+        self.assertEqual(len(found.evidence), 1)
+        self.assertEqual(len(payloads), 2)
+        spans = {r["stage"]: r for r in trace_rows}
+        self.assertEqual(spans["embed"]["trace_id"], spans["query"]["trace_id"])
+        self.assertEqual(spans["embed"]["parent_span_id"], spans["retrieve"]["span_id"])
+
+    def test_parallel_revocation_waits_for_both_branches_and_denies_results(self):
+        gate = Barrier(2, timeout=2)
+        completed = []
+        lock = Lock()
+        def post(url, body, token, timeout):
+            gate.wait()
+            with lock:
+                completed.append(body)
+            return {"value": [self.row()]}
+        def authorize():
+            return Scope("tenant", ()) if len(completed) == 2 else self.scope
+        client = AzureSearch(self.config, lambda: "synthetic", post_json=post)
+        result = client.retrieve("lookup", authorize=authorize, embed_query=lambda q: [1, 2])
+        self.assertEqual(len(completed), 2)
+        self.assertEqual((result.evidence, result.bm25_ids, result.dense_ids), ((), (), ()))
+
+    def test_one_branch_failure_joins_other_without_partial_fusion(self):
+        gate = Barrier(2, timeout=2)
+        completed = Event()
+        def post(url, body, token, timeout):
+            gate.wait()
+            if "search" in body:
+                raise SearchError("synthetic branch failure")
+            completed.set()
+            return {"value": [self.row()]}
+        client = AzureSearch(self.config, lambda: "synthetic", post_json=post)
+        with self.assertRaises(SearchError):
+            client.retrieve("lookup", authorize=lambda: self.scope, embed_query=lambda q: [1, 2])
+        self.assertTrue(completed.is_set())
+
+    def test_pair_pool_rejects_overload_and_releases_after_completion(self):
+        pool = _BoundedSearchBranches(max_pairs=1)
+        self.addCleanup(pool.close)
+        started = Barrier(3, timeout=2)
+        finish = Event()
+        def block():
+            started.wait()
+            self.assertTrue(finish.wait(2))
+            return "first"
+        with ThreadPoolExecutor(max_workers=1) as driver:
+            future = driver.submit(pool.run, block, block)
+            try:
+                started.wait()
+                with self.assertRaisesRegex(SearchError, "capacity"):
+                    pool.run(lambda: self.fail("overload ran"),
+                             lambda: self.fail("overload ran"))
+            finally:
+                finish.set()
+            self.assertEqual(future.result(timeout=2), ("first", "first"))
+        self.assertEqual(pool.run(lambda: "bm25", lambda: "dense"), ("bm25", "dense"))
 
     def test_offline_ranking_report_for_exact_and_paraphrase_queries(self):
         exact = "Find QZX-204"

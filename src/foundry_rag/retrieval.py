@@ -58,7 +58,8 @@ class HybridResult:
     dense_ids: tuple
 
 
-def hybrid_retrieve(query, *, authorize, bm25, dense, top_k=8, pool_size=32, rrf_constant=60):
+def hybrid_retrieve(query, *, authorize, bm25, dense, top_k=8, pool_size=32, rrf_constant=60,
+                    run_pair=None):
     """Run both branches under the same filter and independently reauthorize results.
 
     Branch adapters must enforce the supplied filter before ranking, with vector
@@ -73,8 +74,17 @@ def hybrid_retrieve(query, *, authorize, bm25, dense, top_k=8, pool_size=32, rrf
     if not isinstance(initial, Scope) or not initial.active_sources:
         return HybridResult((), (), ())
     search_filter = initial.search_filter()
-    branches = [bm25(query, search_filter, pool_size), dense(query, search_filter, pool_size)]
-    branches = [list(islice(branch, pool_size)) for branch in branches]
+    # The immutable, authorized filter is captured before starting either
+    # branch. Materialize bounded results before joining, then reauthorize on
+    # the calling thread. Keep the lexical/dense order independent of finish
+    # order to preserve deterministic fusion.
+    def bounded(branch):
+        return list(islice(branch(query, search_filter, pool_size), pool_size))
+    if run_pair is None:
+        branches = [bm25(query, search_filter, pool_size), dense(query, search_filter, pool_size)]
+        branches = [list(islice(branch, pool_size)) for branch in branches]
+    else:
+        branches = run_pair(lambda: bounded(bm25), lambda: bounded(dense))
     current = authorize()
     if not isinstance(current, Scope) or current.tenant_id != initial.tenant_id:
         return HybridResult((), (), ())

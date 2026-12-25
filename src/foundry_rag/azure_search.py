@@ -1,9 +1,12 @@
 """Azure AI Search branches using server-authorized scopes and Entra tokens."""
 
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextvars import copy_context
 from dataclasses import dataclass
 import json
 import math
 import re
+from threading import BoundedSemaphore
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener
 
@@ -33,6 +36,46 @@ class SearchError(RuntimeError):
         self.status = status
         self.retry_after = retry_after
         self.transient = transient
+
+
+class _BoundedSearchBranches:
+    """One process-wide, bounded set of two-branch retrieval admissions.
+
+    No more than eight pairs (sixteen workers/tasks) are admitted concurrently.
+    Reject overload rather than queue unbounded work or retry a failed branch.
+    The adapters use separate per-call HTTP transports and the runtime's
+    managed identity token provider serializes credential refresh.
+    """
+    def __init__(self, max_pairs=8):
+        self._slots = BoundedSemaphore(max_pairs)
+        self._executor = ThreadPoolExecutor(max_workers=2 * max_pairs,
+                                            thread_name_prefix="azure-search")
+
+    def run(self, lexical, vector):
+        if not self._slots.acquire(blocking=False):
+            raise SearchError("Search branch capacity exhausted", transient=True)
+        futures = []
+        try:
+            # A Context cannot be entered by two workers simultaneously.
+            # Copy separately so the embedded provider span keeps its parent.
+            for branch in (lexical, vector):
+                ctx = copy_context()
+                futures.append(self._executor.submit(ctx.run, branch))
+            wait(futures)
+            return tuple(f.result() for f in futures)
+        finally:
+            # Observe both completions before returning or releasing admission;
+            # no orphan work can outlive the query or grow the executor queue.
+            for future in futures:
+                future.cancel()
+            wait(futures)
+            self._slots.release()
+
+    def close(self):
+        self._executor.shutdown(wait=True, cancel_futures=True)
+
+
+_SEARCH_BRANCHES = _BoundedSearchBranches()
 
 
 def _post_json(url, body, token, timeout):
@@ -199,4 +242,4 @@ class AzureSearch(_SearchClient):
             return self._fetch(payload, initial, count)
 
         return hybrid_retrieve(query, authorize=snapshot, bm25=bm25, dense=dense,
-                               top_k=top_k, pool_size=pool_size)
+                               top_k=top_k, pool_size=pool_size, run_pair=_SEARCH_BRANCHES.run)
