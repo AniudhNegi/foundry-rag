@@ -7,7 +7,9 @@ from zipfile import ZipFile
 
 from foundry_rag.staging_recovery import Scope,RecoveryError
 from foundry_rag.t43_worker_upgrade import (PackagePin,DrainEvidence,WorkerReadback,
-                                             PostUpgradeEvidence,package_pin,run_upgrade)
+                                             PostUpgradeEvidence,canonical_etag,
+                                             verify_blob_etag,verify_active_package_link,
+                                             package_pin,run_upgrade)
 
 
 class TestWorkerUpgrade(unittest.TestCase):
@@ -18,11 +20,13 @@ class TestWorkerUpgrade(unittest.TestCase):
         self.old=PackagePin("b"*40,"b"*64,"c"*64,"d"*64)
         self.candidate=PackagePin("e"*40,"e"*64,"c"*64,"d"*64)
         self.host="f"*64
+        self.fence="9"*64
+        self.fence_epoch=1000
         self.source="1"*64
         self.version="2026-12-23T01:00:00Z"
         self.resource=f"/subscriptions/{self.subscription}/resourceGroups/{self.scope.resource_group}/providers/Microsoft.Web/sites/{self.scope.worker}"
         self.worker=WorkerReadback(self.resource,"Running",self.old.commit,self.old.sha256,self.host,0,True)
-        self.queue=DrainEvidence(0,0,0,2,0,0)
+        self.queue=DrainEvidence(0,0,0,2,0,0,1001,self.fence)
         self.calls=[]
         self.gate_ok=True
         self.fail_submit=False
@@ -36,6 +40,7 @@ class TestWorkerUpgrade(unittest.TestCase):
         return {"run":scope.run_id,"manifest_sha256":manifest,"old_sha256":old.sha256,
                 "candidate_sha256":candidate.sha256,"worker_resource":self.resource,
                 "fixture_source":source,"fixture_version":version,
+                "maintenance_fence_sha256":self.fence,"fence_epoch_ms":self.fence_epoch,
                 **{k:self.gate_ok for k in ("cleanup_armed","cost_approved","protected_package_pins_verified",
                       "private_scm_verified","producer_writes_blocked","replay_dispatch_blocked","one_run_approved")}}
     def worker_readback(self,scope):
@@ -85,9 +90,18 @@ class TestWorkerUpgrade(unittest.TestCase):
                       replace(self.queue,transfer_dead_letter=1)):
             self.queue=queue
             with self.assertRaises(RecoveryError): self.run_stage()
-        self.queue=DrainEvidence(0,0,0,0,0,0)
+        self.queue=DrainEvidence(0,0,0,0,0,0,1001,self.fence)
         self.gate_ok=False
         with self.assertRaises(RecoveryError): self.run_stage()
+        self.assertEqual(self.calls,[])
+
+    def test_idle_snapshot_without_producer_replay_fence_is_rejected(self):
+        self.queue=replace(self.queue,maintenance_fence_sha256="")
+        with self.assertRaisesRegex(RecoveryError,"post-fence"):
+            self.run_stage()
+        self.queue=replace(self.queue,maintenance_fence_sha256=self.fence,observed_epoch_ms=999)
+        with self.assertRaisesRegex(RecoveryError,"post-fence"):
+            self.run_stage()
         self.assertEqual(self.calls,[])
 
     def test_ambiguous_submit_is_not_repeated(self):
@@ -112,6 +126,31 @@ class TestWorkerUpgrade(unittest.TestCase):
 
 
 class TestPackageContract(unittest.TestCase):
+    def test_etag_allows_only_one_documented_quote_pair(self):
+        pin=sha256(b"0X8DCAFE").hexdigest()
+        self.assertEqual(canonical_etag('"0x8dcafe"'),"0X8DCAFE")
+        self.assertEqual(verify_blob_etag('"0x8dcafe"',"0x8DCAFE",pin),'"0x8dcafe"')
+        for value in (' W/"0x8DCAFE"','W/"0x8DCAFE"','""0x8DCAFE""',
+                      '"0x8DCAFE','0x8DCAFE"','etag',''):
+            with self.subTest(value=value),self.assertRaises(RecoveryError):
+                canonical_etag(value)
+
+    def test_changed_etag_and_active_link_fail_closed(self):
+        expected='"0x8DCAFE"';pin=sha256(b"0X8DCAFE").hexdigest()
+        with self.assertRaisesRegex(RecoveryError,"changed"):
+            verify_blob_etag('"0x8DCAFF"',expected,pin)
+        link={"active_verified":True,"deployment_event_id":"deployment-1",
+              "active_blob_name":"active.zip","deployment_package_bytes":4096,
+              "active_blob_etag":expected}
+        digest=verify_active_package_link(link,deployment_id="deployment-1",
+            blob_name="active.zip",size=4096,etag_raw="0x8dcafe",
+            etag_canonical_sha256=pin)
+        self.assertEqual(len(digest),64)
+        with self.assertRaisesRegex(RecoveryError,"link differs"):
+            verify_active_package_link({**link,"active_blob_name":"other.zip"},
+                deployment_id="deployment-1",blob_name="active.zip",size=4096,
+                etag_raw=expected,etag_canonical_sha256=pin)
+
     def test_exact_commit_sha_and_queue_contract_from_source(self):
         root=Path(__file__).resolve().parents[1]
         files={"host.json":root/"infra/t23-worker/host.json",

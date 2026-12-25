@@ -17,10 +17,57 @@ from .staging_recovery import RecoveryError, Scope
 SHA = re.compile(r"[a-f0-9]{64}")
 COMMIT = re.compile(r"[a-f0-9]{40}")
 MAX_ZIP = 32 * 1024 * 1024
+ETAG = re.compile(r"0x[0-9A-Fa-f]+")
 
 
 def _hash(value):
     return sha256(json.dumps(value,sort_keys=True,separators=(",",":"),allow_nan=False).encode()).hexdigest()
+
+
+def canonical_etag(value):
+    """Return Azure's opaque ETag without one SDK-added quote pair.
+
+    Weak validators, whitespace, escaping and repeated quoting are rejected.
+    The caller must still pass the exact raw value returned by the current
+    properties read to the conditional download.
+    """
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise RecoveryError("package ETag unavailable")
+    if value.startswith('"') or value.endswith('"'):
+        if len(value) < 3 or not (value.startswith('"') and value.endswith('"')):
+            raise RecoveryError("package ETag representation invalid")
+        value = value[1:-1]
+    if not ETAG.fullmatch(value):
+        raise RecoveryError("package ETag representation invalid")
+    return value.upper()
+
+
+def verify_blob_etag(observed_raw, expected_raw, expected_canonical_sha256):
+    """Bind a properties read to the reviewed ETag identity.
+
+    Only the documented quoted/unquoted representation difference is accepted.
+    The returned value is the untouched current SDK value for IfNotModified.
+    """
+    if not isinstance(expected_canonical_sha256, str) or not SHA.fullmatch(expected_canonical_sha256):
+        raise RecoveryError("reviewed package ETag pin invalid")
+    observed = canonical_etag(observed_raw)
+    expected = canonical_etag(expected_raw)
+    if observed != expected or sha256(expected.encode("ascii")).hexdigest() != expected_canonical_sha256:
+        raise RecoveryError("deployed package ETag changed")
+    return observed_raw
+
+
+def verify_active_package_link(link, *, deployment_id, blob_name, size, etag_raw,
+                               etag_canonical_sha256):
+    """Verify immutable deployment-to-blob linkage without reading ZIP bytes."""
+    if (not isinstance(link, dict) or link.get("active_verified") is not True
+            or link.get("deployment_event_id") != deployment_id
+            or link.get("active_blob_name") != blob_name
+            or link.get("deployment_package_bytes") != size
+            or type(size) is not int or not 0 < size <= MAX_ZIP):
+        raise RecoveryError("active deployment package link differs")
+    verify_blob_etag(link.get("active_blob_etag"), etag_raw, etag_canonical_sha256)
+    return _hash(link)
 
 
 @dataclass(frozen=True)
@@ -85,11 +132,19 @@ class DrainEvidence:
     dead_letter: int
     transfer_dead_letter: int
     durable_inflight: int
+    observed_epoch_ms: int = 0
+    maintenance_fence_sha256: str = ""
 
     def drained(self):
         vals=(self.active,self.scheduled,self.transfer,self.dead_letter,self.transfer_dead_letter,self.durable_inflight)
         return (all(type(v) is int and v>=0 for v in vals)
                 and self.active==self.scheduled==self.transfer==self.transfer_dead_letter==self.durable_inflight==0)
+
+    def after_fence(self, fence_sha256, fence_epoch_ms):
+        return (self.drained() and SHA.fullmatch(fence_sha256 or "") is not None
+                and self.maintenance_fence_sha256 == fence_sha256
+                and type(fence_epoch_ms) is int and fence_epoch_ms > 0
+                and type(self.observed_epoch_ms) is int and self.observed_epoch_ms >= fence_epoch_ms)
 
 
 @dataclass(frozen=True)
@@ -155,6 +210,11 @@ def run_upgrade(scope:Scope,*,expected_group,subscription,manifest_sha256,old,ca
                       "protected_package_pins_verified","private_scm_verified",
                       "producer_writes_blocked","replay_dispatch_blocked","one_run_approved"))):
             raise RecoveryError("maintenance, release, exact scope or budget gate not verified")
+        fence=evidence.get("maintenance_fence_sha256")
+        epoch=evidence.get("fence_epoch_ms")
+        if not isinstance(fence,str) or not SHA.fullmatch(fence) or type(epoch) is not int or epoch<=0:
+            raise RecoveryError("maintenance producer/replay fence missing")
+        return fence,epoch
     def current(pin,state,ready):
         bound()
         row=transport.worker_readback(scope)
@@ -164,26 +224,33 @@ def run_upgrade(scope:Scope,*,expected_group,subscription,manifest_sha256,old,ca
                 or type(row.old_instances) is not int or row.old_instances!=0
                 or row.trigger_ready is not ready):
             raise RecoveryError("exact deployed worker/host/trigger evidence differs")
-    gate()
+    fence,fence_epoch=gate()
     current(old,"Running",True)
     baseline=transport.drain_evidence(scope)
-    if not baseline.drained():
-        raise RecoveryError("queue or durable work not drained")
-    gate()
+    if not baseline.after_fence(fence,fence_epoch):
+        raise RecoveryError("post-fence queue or durable drain not verified")
+    if gate()!=(fence,fence_epoch):
+        raise RecoveryError("maintenance fence changed")
     transport.stop_worker(scope)
     current(old,"Stopped",False)
-    if transport.drain_evidence(scope)!=baseline:
+    stopped=transport.drain_evidence(scope)
+    if (not stopped.after_fence(fence,fence_epoch)
+            or stopped.dead_letter != baseline.dead_letter):
         raise RecoveryError("drain changed after stopping old worker")
-    gate()
+    if gate()!=(fence,fence_epoch):
+        raise RecoveryError("maintenance fence changed")
     # Exactly one ambiguous-sensitive submission. No retry on any exception.
     if transport.submit_package_once(scope,candidate)!=202:
         raise RecoveryError("private SCM package submission not acknowledged")
     bound()
     transport.wait_for_deployed_worker(scope,candidate,deadline)
     current(candidate,"Running",True)
-    if transport.drain_evidence(scope)!=baseline:
+    before_probe=transport.drain_evidence(scope)
+    if (not before_probe.after_fence(fence,fence_epoch)
+            or before_probe.dead_letter != baseline.dead_letter):
         raise RecoveryError("drain changed before candidate probe")
-    gate()
+    if gate()!=(fence,fence_epoch):
+        raise RecoveryError("maintenance fence changed")
     result=transport.probe_one_fixture(scope,fixture_source,fixture_version,candidate,deadline)
     if (result.source_id!=fixture_source or result.version!=fixture_version
             or not SHA.fullmatch(result.job_id) or type(result.job_count) is not int or result.job_count!=1
@@ -192,8 +259,11 @@ def run_upgrade(scope:Scope,*,expected_group,subscription,manifest_sha256,old,ca
             or result.candidate_commit!=candidate.commit or result.candidate_package_sha256!=candidate.sha256
             or any(v is not True for v in (result.ready,result.same_version_citation,result.current_acl_enforced))):
         raise RecoveryError("candidate fixture publication/authorization not demonstrated exactly once")
-    gate()
-    if transport.drain_evidence(scope)!=baseline:
+    if gate()!=(fence,fence_epoch):
+        raise RecoveryError("maintenance fence changed")
+    after_probe=transport.drain_evidence(scope)
+    if (not after_probe.after_fence(fence,fence_epoch)
+            or after_probe.dead_letter != baseline.dead_letter):
         raise RecoveryError("candidate worker did not return to exact drained state")
     current(candidate,"Running",True)
     bound()
