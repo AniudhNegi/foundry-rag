@@ -33,7 +33,7 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
     models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dimensions),
-                           token("https://ai.azure.com"))
+                           token("https://ai.azure.com"), reuse_connections=True)
     blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived-t43" if recovery else "derived"}), token("https://storage.azure.com/"))
     reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,

@@ -1,6 +1,9 @@
 """Keyless Azure OpenAI v1 adapters for publication and extractive answers."""
 
 from dataclasses import dataclass
+from http.client import HTTPSConnection, HTTPException
+from threading import BoundedSemaphore, Lock
+import time
 import json
 import math
 import re
@@ -8,7 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .answering import SYSTEM_RULE
-from .operations import TokenRates, usage, note_provider_http_failure
+from .operations import TokenRates, usage, note_provider_http_failure, metric
 
 from .provider_retry import retry_after_seconds
 
@@ -53,6 +56,117 @@ _ENDPOINT = re.compile(r"https://[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.openai\.a
 _ANSWER_MAX_COMPLETION_TOKENS = 400
 
 
+class _ModelConnections:
+    """Bounded, exclusive, direct HTTPS connections for one fixed origin.
+
+    Only the transport is reused; no application content, credentials,
+    cookies or authorization results are reused. Discard any ambiguous,
+    incomplete or failed exchange;
+    never transparently retry a request. Idle age is enforced at checkout.
+    """
+    def __init__(self, endpoint, timeout, *, connect=HTTPSConnection, clock=time.monotonic):
+        if not _ENDPOINT.fullmatch(endpoint):
+            raise ValueError("expected exact Azure OpenAI HTTPS origin")
+        self.host = endpoint.removeprefix("https://").rstrip("/")
+        self._timeout, self._connect, self._clock = timeout, connect, clock
+        self._idle = []
+        self._slots, self._lock = BoundedSemaphore(8), Lock()
+        self._closed = False
+
+    @staticmethod
+    def _discard(connection):
+        try:
+            connection.close()
+        except OSError:
+            pass
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            idle, self._idle = self._idle, []
+        for connection, _, _ in idle:
+            self._discard(connection)
+
+    def post(self, url, body, token, timeout, timing):
+        if (url not in ("https://" + self.host + "/openai/v1/embeddings",
+                        "https://" + self.host + "/openai/v1/chat/completions")
+                or timeout != self._timeout):
+            raise FoundryError("Foundry origin or route differs from pool")
+        if not self._slots.acquire(blocking=False):
+            raise FoundryError("Foundry connection capacity exhausted", transient=True)
+        connection = None
+        reusable = False
+        uses = 0
+        limit = 4 * 1024 * 1024
+        def phase(name, fn):
+            start = self._clock()
+            try:
+                return fn()
+            finally:
+                timing[name] = max(0, int((self._clock()-start)*1000))
+        try:
+            with self._lock:
+                if self._closed:
+                    raise FoundryError("Foundry connection pool is closed")
+                now = self._clock()
+                while self._idle:
+                    candidate, used_at, count = self._idle.pop()
+                    if now-used_at <= 5 and count < 16 and candidate.sock is not None:
+                        connection, uses = candidate, count
+                        break
+                    self._discard(candidate)
+            timing["reused"] = int(connection is not None)
+            if connection is None:
+                connection = self._connect(self.host, timeout=timeout)
+                phase("connect_ms", connection.connect)
+            else:
+                connection.sock.settimeout(timeout)
+                timing["connect_ms"] = 0
+            path = url.removeprefix("https://" + self.host)
+            data = json.dumps(body).encode("utf-8")
+            # A fresh Entra header is supplied every time; no shared cookies or
+            # session-level header state, no proxy, no redirect handler.
+            phase("request_ms", lambda: connection.request("POST", path, body=data, headers={
+                "Authorization": f"Bearer {token}", "Content-Type": "application/json"}))
+            response = phase("headers_ms", connection.getresponse)
+            try:
+                if not 200 <= response.status < 300:
+                    raise FoundryError(f"Foundry returned HTTP {response.status}",
+                        status=response.status, retry_after=retry_after_seconds(response.headers))
+                # A persistent socket cannot be safely reused after ambiguous
+                # HTTP framing. Reject rather than interpret an extra response.
+                lengths = response.headers.get_all("Content-Length", [])
+                encodings = response.headers.get_all("Transfer-Encoding", [])
+                if (len(lengths)>1 or len(encodings)>1 or
+                        (lengths and (encodings or not re.fullmatch(r"[0-9]+", lengths[0]))) or
+                        (encodings and encodings[0].strip().lower() != "chunked")):
+                    raise FoundryError("Foundry response framing was ambiguous")
+                raw = phase("body_ms", lambda: response.read(limit+1))
+                if len(raw)>limit:
+                    raise FoundryError("Foundry response exceeds size limit")
+                if not response.isclosed() or response.length not in (None, 0):
+                    raise FoundryError("Foundry response was incomplete", transient=True)
+                result = phase("decode_ms", lambda: json.loads(raw))
+                retain = (not response.will_close and response.version == 11
+                          and connection.sock is not None and uses+1<16)
+            finally:
+                response.close()
+            reusable = retain
+            return result
+        except (HTTPException, OSError):
+            raise FoundryError("Foundry request could not complete", transient=True) from None
+        except (ValueError, RecursionError):
+            raise FoundryError("Foundry returned invalid JSON") from None
+        finally:
+            if connection is not None:
+                with self._lock:
+                    if reusable and not self._closed:
+                        self._idle.append((connection, self._clock(), uses+1))
+                    else:
+                        self._discard(connection)
+            self._slots.release()
+
+
 @dataclass(frozen=True)
 class FoundryConfig:
     endpoint: str
@@ -76,31 +190,46 @@ class FoundryConfig:
 class FoundryModels:
     """An injected Entra token provider keeps this adapter free of shared keys."""
 
-    def __init__(self, config, get_token, *, post_json=_post_json, rate_for=None):
+    def __init__(self, config, get_token, *, post_json=_post_json, rate_for=None, reuse_connections=False):
         self.config = config
         self.get_token = get_token
         self.post_json = post_json
+        if type(reuse_connections) is not bool or (reuse_connections and post_json is not _post_json):
+            raise ValueError("connection reuse requires the exact built-in transport")
+        self._connections = _ModelConnections(config.endpoint, config.timeout) if reuse_connections else None
         self.rate_for = rate_for or {}
         if any(not isinstance(rate, TokenRates) for rate in self.rate_for.values()):
             raise ValueError("expected reviewable estimate rates")
 
     def _call(self, route, body):
+        timing = {"completed": 0, "token_ms": 0}
+        start = time.monotonic()
         try:
-            token = self.get_token()
-        except Exception:
-            raise FoundryError("Could not acquire a Foundry Entra token") from None
-        if not isinstance(token, str) or not token or not token.isascii() or any(
-            char.isspace() or ord(char) < 32 or ord(char) == 127 for char in token
-        ):
-            raise FoundryError("Foundry Entra token is missing or invalid")
-        url = self.config.endpoint.rstrip("/") + "/openai/v1/" + route
-        try:
-            payload = self.post_json(url, body, token, self.config.timeout)
-        except FoundryError as error:
-            note_provider_http_failure(error.status, error.retry_after)
-            raise
-        usage(payload, self.rate_for.get(body.get("model")))
-        return payload
+            try:
+                token = self.get_token()
+            except Exception:
+                raise FoundryError("Could not acquire a Foundry Entra token") from None
+            finally:
+                timing["token_ms"] = max(0, int((time.monotonic()-start)*1000))
+            if not isinstance(token, str) or not token or not token.isascii() or any(
+                char.isspace() or ord(char) < 32 or ord(char) == 127 for char in token
+            ):
+                raise FoundryError("Foundry Entra token is missing or invalid")
+            url = self.config.endpoint.rstrip("/") + "/openai/v1/" + route
+            try:
+                if self._connections is None:
+                    payload = self.post_json(url, body, token, self.config.timeout)
+                else:
+                    payload = self._connections.post(url, body, token, self.config.timeout, timing)
+            except FoundryError as error:
+                note_provider_http_failure(error.status, error.retry_after)
+                raise
+            usage(payload, self.rate_for.get(body.get("model")))
+            timing["completed"] = 1
+            return payload
+        finally:
+            if self._connections is not None:
+                metric("model_transport", **timing)
 
     def embed(self, texts):
         if (not isinstance(texts, (list, tuple)) or not 1 <= len(texts) <= 32

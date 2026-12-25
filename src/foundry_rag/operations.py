@@ -21,8 +21,11 @@ _KINDS = {
     "freshness": {"freshness_ms"},
     "usage": {"input_tokens", "output_tokens", "estimated_cost_microunits"},
     "quality": {"cases", "citation_passes", "access_failures"},
+    "model_transport": {"completed", "token_ms", "connect_ms", "request_ms",
+                        "headers_ms", "body_ms", "decode_ms", "reused"},
 }
-_REQUIRED = {**_KINDS, "usage": {"input_tokens", "output_tokens"}}
+_REQUIRED = {**_KINDS, "usage": {"input_tokens", "output_tokens"},
+             "model_transport": {"completed", "token_ms"}}
 _REASONS = frozenset({"timeout", "provider_rejected", "throttled", "processing_failed", "invalid_document",
                       "job_unavailable", "job_not_enrolled", "upload_not_eligible", "retry_budget"})
 
@@ -148,6 +151,8 @@ def metric(kind, **values):
         raise ValueError("invalid operator metric")
     if kind == "queue_snapshot" and values["queue_depth"] == 0 and values["oldest_queued_ms"] != 0:
         raise ValueError("empty queue cannot have an oldest age")
+    if kind == "model_transport" and (values["completed"] not in (0, 1) or values.get("reused", 0) not in (0, 1)):
+        raise ValueError("invalid model transport observation")
     if kind == "quality" and (values["citation_passes"] > values["cases"]
                               or values["access_failures"] > values["cases"]):
         raise ValueError("invalid evaluation counts")
