@@ -63,6 +63,8 @@ class _ModelConnections:
     cookies or authorization results are reused. Discard any ambiguous,
     incomplete or failed exchange;
     never transparently retry a request. Idle age is enforced at checkout.
+    The configured timeout bounds individual socket I/O, not total elapsed
+    request duration; the operator's outer workload deadline remains separate.
     """
     def __init__(self, endpoint, timeout, *, connect=HTTPSConnection, clock=time.monotonic):
         if not _ENDPOINT.fullmatch(endpoint):
@@ -144,10 +146,15 @@ class _ModelConnections:
                 raw = phase("body_ms", lambda: response.read(limit+1))
                 if len(raw)>limit:
                     raise FoundryError("Foundry response exceeds size limit")
-                if not response.isclosed() or response.length not in (None, 0):
+                if (not response.isclosed() or response.length not in (None, 0)
+                        or (lengths and len(raw) != int(lengths[0]))):
                     raise FoundryError("Foundry response was incomplete", transient=True)
                 result = phase("decode_ms", lambda: json.loads(raw))
-                retain = (not response.will_close and response.version == 11
+                # stdlib may accept a chunked response whose trailing CRLF
+                # is incomplete. Do not reuse chunked/EOF-delimited sockets;
+                # only an exact, single Content-Length proves the boundary.
+                retain = (bool(lengths) and not encodings and len(raw)==int(lengths[0])
+                          and not response.will_close and response.version == 11
                           and connection.sock is not None and uses+1<16)
             finally:
                 response.close()

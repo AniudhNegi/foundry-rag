@@ -11,6 +11,18 @@ from .entra_api import EntraAccessTokens, document_app
 from .cosmos_scope import PRIMARY, database_from_settings
 from .source_access import CosmosSourceAccess
 from .private_formats import admitted
+from .staging_names import D12_RUN, names_for
+
+
+def _d12_model_connections(settings, *, recovery, developer_ui):
+    """Enable transport experiment only for exact D12 primary private staging."""
+    if (recovery or developer_ui or settings.get("FOUNDRY_T43_RECOVERY_RUN")
+            or settings.get("FOUNDRY_T42_QUERY_RUN") != D12_RUN):
+        return False
+    names = names_for(D12_RUN)
+    return (trace_receipts_enabled(settings, settings.get("FOUNDRY_API_LISTEN", "127.0.0.1"))
+            and settings.get("FOUNDRY_SEARCH_INDEX") == "synthetic-t22"
+            and settings.get("FOUNDRY_BLOB_ENDPOINT") == f"https://{names.storage}.blob.core.windows.net")
 
 
 def from_settings(settings, *, reranker=None, developer_ui=False):
@@ -33,7 +45,8 @@ def from_settings(settings, *, reranker=None, developer_ui=False):
     models = FoundryModels(FoundryConfig(settings["FOUNDRY_OPENAI_ENDPOINT"],
                                          settings["FOUNDRY_EMBEDDING_DEPLOYMENT"],
                                          settings["FOUNDRY_ANSWER_DEPLOYMENT"], dimensions),
-                           token("https://ai.azure.com"), reuse_connections=True)
+                           token("https://ai.azure.com"),
+                           reuse_connections=_d12_model_connections(settings, recovery=recovery, developer_ui=developer_ui))
     blob = AzureBlob(settings["FOUNDRY_BLOB_ENDPOINT"], frozenset({"derived-t43" if recovery else "derived"}), token("https://storage.azure.com/"))
     reader = document_app(tokens, allowed=access.allowed, load_status=access.status,
                         open_catalog=access.open_catalog, can_read=access.can_read,
