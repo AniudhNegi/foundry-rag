@@ -9,6 +9,7 @@ from t22_watchdog import Unavailable
 from t40_foundry_access import verify_existing
 from t40_inventory import guid
 from t41_inventory import CombinedStagingRun
+from staging_names import names_for
 
 VAULT_ROLE = "4633458b-17de-408a-b874-0445c86b69e6"
 ARM = "2022-04-01"
@@ -18,7 +19,7 @@ VAULT_VERSION = "2023-07-01"
 def vault(run):
     if isinstance(run, CombinedStagingRun):
         return (f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
-                f"Microsoft.KeyVault/vaults/fdrt41kv{run.run_id}")
+                f"Microsoft.KeyVault/vaults/{names_for(run.run_id).vault}")
     return f"/subscriptions/{run.subscription}/resourceGroups/rag_foundry_test/providers/Microsoft.KeyVault/vaults/fdr-github-9c5ce900"
 
 
@@ -28,7 +29,7 @@ def secret_scope(run):
 
 def endpoint(run):
     return (f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
-            f"Microsoft.Network/privateEndpoints/{run.stack}-github-vault")
+            f"Microsoft.Network/privateEndpoints/{names_for(run.run_id).private_endpoint('github-vault')}")
 
 
 def grants(run):
@@ -37,7 +38,7 @@ def grants(run):
     role = root + "/providers/Microsoft.Authorization/roleDefinitions/" + VAULT_ROLE
     for name in ("api", "worker"):
         ident = (f"{root}/resourceGroups/{run.resource_group}/providers/Microsoft.ManagedIdentity/"
-                 f"userAssignedIdentities/{run.stack}-{name}")
+                 f"userAssignedIdentities/{names_for(run.run_id).identity(name)}")
         assignment = f"{secret}/providers/Microsoft.Authorization/roleAssignments/{guid(secret, ident, VAULT_ROLE)}"
         yield secret, role, ident, assignment
 

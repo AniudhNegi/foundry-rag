@@ -11,6 +11,7 @@ import time
 from t22_deadline import Run, utc
 from t22_watchdog import GitHubArm, Unavailable, fingerprint, stack_id, validate, verify_permissions
 from t40_foundry_access import assert_absent, grants, remove_owned
+from staging_names import D12_RUN, names_for
 
 STACKS = {
     "foundation": {
@@ -57,11 +58,11 @@ def same_expiration(actual, expected):
 class StagingRun(Run):
     @classmethod
     def new(cls, run_id, started, watch_id, watch_at, **kwargs):
-        if not re.fullmatch(r"[a-z0-9]{8,12}", run_id):
-            raise ValueError("invalid staging run ID")
+        if run_id == D12_RUN or not re.fullmatch(r"[a-z0-9]{8,12}", run_id):
+            raise ValueError("invalid standalone staging run ID (D12 requires the exact five-input profile)")
         base = super().new(run_id, started, watch_id, watch_at, **kwargs)
-        prefix = f"fdrt40-{run_id}"
-        return replace(base, stack=prefix, resource_group=prefix + "-proof")
+        names = names_for(run_id)
+        return replace(base, stack=names.prefix, resource_group=names.resource_group)
 
     def verify_stage(self, stack, evidence):
         resource = stack_id(replace(self, stack=stack))
@@ -96,11 +97,11 @@ def reviewed(manifest, pin, *, stage_types=STACKS, max_resources=120, run_type=S
 
 
 def managed_group(run):
-    return f"/subscriptions/{run.subscription}/resourceGroups/{run.stack}-infra"
+    return f"/subscriptions/{run.subscription}/resourceGroups/{names_for(run.run_id).managed_group}"
 
 
 def stage_stack(run, stage):
-    return stack_id(replace(run, stack=f"{run.stack}-{stage}"))
+    return stack_id(replace(run, stack=names_for(run.run_id).stack(stage)))
 
 
 def prepared_runtime_ids(run):

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from t40_teardown import prepared_runtime_ids, reviewed
+from staging_names import names_for
 
 
 def check(manifest, pin, stage, preview, provider_nics=(), *, validate_manifest=reviewed):
@@ -14,7 +15,7 @@ def check(manifest, pin, stage, preview, provider_nics=(), *, validate_manifest=
     expected = {entry["id"].casefold() for entry in stages[stage]}
     prior = {entry["id"].casefold() for name, entries in stages.items() for entry in entries if name != stage}
     root = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/Microsoft.ManagedIdentity/userAssignedIdentities/"
-    setup_only = {(root + f"{run.stack}-{kind}-gh").casefold() for kind in ("publish", "teardown")}
+    setup_only = {(root + names_for(run.run_id).identity(kind + "-gh")).casefold() for kind in ("publish", "teardown")}
     # ARM may list provider-created private-endpoint NICs as ignored on a
     # later stage. Permit only exact IDs cross-checked against a previously
     # reviewed endpoint; never allow the template to create or change a NIC.

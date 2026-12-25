@@ -7,6 +7,7 @@ from t22_deadline import SUBSCRIPTION, utc
 from t22_watchdog import fingerprint
 from t40_inventory import inventory as t40_inventory, guid
 from t40_teardown import STACKS, StagingRun, reviewed as t40_reviewed
+from staging_names import names_for
 
 
 # GitHub-hosted jobs have a six-hour runtime ceiling. Leave a 15-minute runner
@@ -29,8 +30,8 @@ class CombinedStagingRun(StagingRun):
                 or not re.fullmatch(r"[a-f0-9]{32}", watch_id)
                 or not started < watch_at <= started + cleanup_after):
             raise ValueError("combined staging run exceeds reviewed deadline or scope")
-        prefix = "fdrt40-" + run_id
-        return cls(run_id, prefix, SUBSCRIPTION, prefix + "-proof", started.isoformat(),
+        names = names_for(run_id)
+        return cls(run_id, names.prefix, SUBSCRIPTION, names.resource_group, started.isoformat(),
                    (started + cleanup_after).isoformat(), (started + expire_after).isoformat(),
                    watch_id, watch_at.isoformat())
 
@@ -104,7 +105,7 @@ def stage_types_for(run):
 
 
 def additions(run):
-    prefix = run.stack
+    names = names_for(run.run_id)
     group = f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}"
     root = group + "/providers/"
     providers, github_network, access = [], [], []
@@ -116,37 +117,37 @@ def additions(run):
         return add(rows, parent + "/providers/Microsoft.Authorization/roleAssignments/" + guid(parent, *seeds),
                    "2022-04-01")
     def endpoint(rows, label):
-        ep = add(rows, f"Microsoft.Network/privateEndpoints/{prefix}-{label}", "2024-05-01")
+        ep = add(rows, f"Microsoft.Network/privateEndpoints/{names.private_endpoint(label)}", "2024-05-01")
         add(rows, ep + "/privateDnsZoneGroups/default", "2024-05-01")
-    worker = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{prefix}-worker"
-    api = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{prefix}-api"
+    worker = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{names.identity('worker')}"
+    api = root + f"Microsoft.ManagedIdentity/userAssignedIdentities/{names.identity('api')}"
     blob_w = "ba92f5b4-2d11-453d-a403-e96b0029c9fe"
     if not isinstance(run, FiveModalityStagingRun):
-        vstore = add(providers, "Microsoft.Storage/storageAccounts/fdrt41vi" + run.run_id, "2023-05-01")
-        video = add(providers, f"Microsoft.VideoIndexer/accounts/{prefix}-vi", "2025-04-01")
+        vstore = add(providers, "Microsoft.Storage/storageAccounts/" + names.video_storage, "2023-05-01")
+        video = add(providers, f"Microsoft.VideoIndexer/accounts/{names.video}", "2025-04-01")
         role(providers, vstore, video, blob_w)
         add(providers, "Microsoft.Authorization/roleDefinitions/" + guid(group, "t41-video-token"), "2022-04-01")
         role(providers, video, worker, "t41-video-token")
     for name, role_id in (("speech", "f2dc8367-1007-4938-bd23-fe263f013447"),
                           ("ocr", "a97b65f3-24c7-4388-baec-2e87135dc908")):
-        account = add(providers, f"Microsoft.CognitiveServices/accounts/{prefix}-{name}", "2023-05-01")
+        account = add(providers, f"Microsoft.CognitiveServices/accounts/{getattr(names, name)}", "2023-05-01")
         role(providers, account, worker, role_id)
     for zone in (("privatelink.cognitiveservices.azure.com",) if isinstance(run, FiveModalityStagingRun) else
                  ("privatelink.cognitiveservices.azure.com", "privatelink.api.videoindexer.ai")):
         base = add(providers, "Microsoft.Network/privateDnsZones/" + zone, "2020-06-01")
-        add(providers, base + "/virtualNetworkLinks/" + prefix, "2020-06-01")
+        add(providers, base + "/virtualNetworkLinks/" + names.dns_link, "2020-06-01")
     for label in (("speech", "ocr") if isinstance(run, FiveModalityStagingRun) else ("speech", "ocr", "vi")):
         endpoint(providers, label)
     if isinstance(run, CombinedStagingRun):
-        vault = add(github_network, "Microsoft.KeyVault/vaults/fdrt41kv" + run.run_id, "2023-07-01")
+        vault = add(github_network, "Microsoft.KeyVault/vaults/" + names.vault, "2023-07-01")
         for identity in (api, worker):
             role(github_network, vault, identity, "4633458b-17de-408a-b874-0445c86b69e6")
     endpoint(github_network, "github-vault")
     vault_dns = add(github_network, "Microsoft.Network/privateDnsZones/privatelink.vaultcore.azure.net", "2020-06-01")
-    add(github_network, vault_dns + "/virtualNetworkLinks/" + prefix, "2020-06-01")
-    store = root + "Microsoft.Storage/storageAccounts/fdrt40" + run.run_id
-    topic = root + f"Microsoft.EventGrid/systemTopics/{prefix}-blob"
-    cosmos = root + f"Microsoft.DocumentDB/databaseAccounts/{prefix}"
+    add(github_network, vault_dns + "/virtualNetworkLinks/" + names.dns_link, "2020-06-01")
+    store = root + "Microsoft.Storage/storageAccounts/" + names.storage
+    topic = root + f"Microsoft.EventGrid/systemTopics/{names.topic}"
+    cosmos = root + f"Microsoft.DocumentDB/databaseAccounts/{names.cosmos}"
     failed = add(access, store + "/blobServices/default/containers/eventgrid-failed", "2023-05-01")
     role(access, failed, topic, blob_w)
     role(access, failed, worker, "b7e6dc6d-f1e8-4753-8033-0f276bb0955b")
@@ -155,7 +156,7 @@ def additions(run):
     add(access, cosmos + "/sqlRoleAssignments/" + guid(cosmos, "jobs", api), "2024-05-15")
     snapshot = add(access, store + "/blobServices/default/containers/snapshots", "2023-05-01")
     role(access, snapshot, worker, blob_w)
-    add(access, f"Microsoft.App/jobs/{prefix}-git-fixture", "2025-01-01")
+    add(access, f"Microsoft.App/jobs/{names.job('git-fixture')}", "2025-01-01")
     result = {"providers": providers, "github-network": github_network, "access": access}
     if isinstance(run, CombinedStagingRun):
         recovery = []
@@ -200,7 +201,7 @@ def reviewed(manifest, pin):
         placeholder = "00000000-0000-0000-0000-000000000000"
         base = t40_inventory(run, placeholder, validate_manifest=lambda m, p: t40_reviewed(m, p, run_type=kind))["stages"]
         relay = (f"/subscriptions/{run.subscription}/resourceGroups/{run.resource_group}/providers/"
-                 f"Microsoft.Relay/namespaces/{run.stack}-relay/hybridConnections/release")
+                 f"Microsoft.Relay/namespaces/{names_for(run.run_id).relay}/hybridConnections/release")
         sender = {"id": relay + "/providers/Microsoft.Authorization/roleAssignments/" + guid(relay, placeholder, "relay-send"),
                   "apiVersion": "2022-04-01"}
         for stage, rows in base.items():

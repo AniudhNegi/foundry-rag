@@ -2,6 +2,7 @@
 from fnmatch import fnmatchcase
 import re
 import uuid
+from staging_names import names_for
 
 
 FOUNDRY_SCOPE = ("resourceGroups/rag_foundry_test/providers/Microsoft.CognitiveServices/"
@@ -18,7 +19,7 @@ def grants(run):
     definition = f"{root}/providers/Microsoft.Authorization/roleDefinitions/{INFERENCE_ROLE}"
     for kind in ("api", "worker"):
         identity = (f"{root}/resourceGroups/{run.resource_group}/providers/"
-                    f"Microsoft.ManagedIdentity/userAssignedIdentities/{run.stack}-{kind}")
+                    f"Microsoft.ManagedIdentity/userAssignedIdentities/{names_for(run.run_id).identity(kind)}")
         aid = uuid.uuid5(GUID_NS, "-".join((account, identity, INFERENCE_ROLE)))
         yield account, definition, identity, f"{account}/providers/Microsoft.Authorization/roleAssignments/{aid}"
 
