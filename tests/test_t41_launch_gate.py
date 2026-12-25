@@ -302,7 +302,7 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"attributed posting invalid"):
             budget()
         # Other arbitrary future run not authorized by this evidence.
-        other=FiveModalityStagingRun.new("c41f23d11",self.now,"a"*32,self.now+timedelta(hours=2))
+        other=FiveModalityStagingRun.new("c41f23d12",self.now,"a"*32,self.now+timedelta(hours=2))
         approval["run"]=other.run_id
         with self.assertRaisesRegex(ValueError,"exact D08/D09"):
             verify_cost(cost,approval,self.now,other,self.pin,self.commit)
@@ -403,6 +403,69 @@ class TestT41LaunchGate(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"attribution"):budget()
         ledger["d10_attributed_posted_inr"]="60.00";query()
         with self.assertRaisesRegex(ValueError,"cumulative"):budget()
+
+    def test_d11_exact_ledger_prior_cleanup_and_fresh_budget(self):
+        from t41_launch_gate import D11_PROJECT_GROUPS, D11_RUN_GROUPS
+        from t43_dual_package import hash_json
+        self.prepare(five=True,run_id="c41f23d11")
+        cost,approval=self.evidence["cost"],self.evidence["approval"]
+        cost.update(posted="3756.06",unsettled_reserve="4343.94",prior_tax_reserve="500",
+                    estimated_total_with_tax="1750.61")
+        approval.update(maximum_total_inr="2000",project_cap_inr="10500",release_profile="five-modalities-video-parked",
+            combined_tasks=["T41","T42","T43"],budget_action="one-paid-run",fresh_paid_run_approved=True,
+            budget_approval_message_id="Sentinel_"+"1"*32,message_id="Sentinel_"+"2"*32,
+            budget_approval_observed_at=approval["observed_at"])
+        r={"run":self.run.run_id,"commit":self.commit,"manifest_sha256":self.pin,
+           "budget_approval_message_id":approval["budget_approval_message_id"],"project_cap_inr":"10500",
+           "observed_at":approval["observed_at"],"d08_teardown_verified":True,"prior_admin_cleanup_verified":True,
+           "current_credit_verified":True,"d08_liability_evidence_sha256":"3"*64,"posted_group_receipt_sha256":"4"*64,
+           "d09_paid_launch_started":False,"d09_no_paid_stacks_verified":True,"d09_admin_cleanup_verified":True,
+           "d09_cleanup_evidence_sha256":"5"*64,
+           "d10_paid_launch_started":False,"d10_no_paid_stacks_verified":True,"d10_admin_cleanup_verified":True,
+           "d10_cleanup_evidence_sha256":"6"*64,"d10_attributed_posted_inr":"0","prior_unsettled_before_attribution_inr":"3500.00","d06_attributed_posted_inr":"434.66",
+           "historical_posted_anchor_inr":"3656.06","remaining_old_unsettled_inr":"3065.34",
+           "d08_gross_liability_upper_bound_inr":"1278.60","d08_attributed_posted_inr":"0.00",
+           "d08_unposted_inr":"1278.60","posted_at_reconciliation_inr":"3656.06"}
+        cost["liability_reconciliation"]=r
+        def repin():approval["liability_reconciliation_sha256"]=hash_json(r)
+        def budget():return verify_cost(cost,approval,self.now,self.run,self.pin,self.commit)
+        repin()
+        with self.assertRaisesRegex(ValueError,"exact grouped ledger"):budget()
+        self.assertEqual(len(D11_PROJECT_GROUPS),42)
+        groups=dict.fromkeys(D11_PROJECT_GROUPS,"0")
+        groups.update(rag_foundry_test="3656.06",**{"fdrt40-c41f23d11-proof":"60.00","fdrt40-c41f23d11-infra":"40.00"})
+        ledger={"run":self.run.run_id,"commit":self.commit,"manifest_sha256":self.pin,"currency":"INR",
+                "observed_at":cost["observed_at"],"query_complete":True,
+                "group_scope_sha256":hash_json(sorted(D11_PROJECT_GROUPS)),"project_posted_inr":"3756.06",
+                "d11_attributed_posted_inr":"100.00","posted_by_group":groups}
+        cost["d11_cost_ledger"]=ledger
+        def query():
+            q={"observed_at":cost["observed_at"],"group_scope":sorted(D11_PROJECT_GROUPS),"nextLink":None,
+               "rows":[{"ResourceGroupName":k,"PreTaxCost":v,"Currency":"INR"} for k,v in sorted(groups.items()) if v!="0"]}
+            cost["posted_query"]=q;cost["posted_query_sha256"]=ledger["query_response_sha256"]=hash_json(q)
+            cost["d11_cost_ledger_sha256"]=hash_json(ledger)
+        query();self.assertEqual(str(budget()),"3756.06")
+        for k,v in (("d09_paid_launch_started",True),("d09_no_paid_stacks_verified",False),("d09_admin_cleanup_verified",False),
+                    ("d09_cleanup_evidence_sha256",None),("d10_paid_launch_started",True),("d10_no_paid_stacks_verified",False),
+                    ("d10_admin_cleanup_verified",False),("d10_cleanup_evidence_sha256",None),("d10_attributed_posted_inr","1"),("remaining_old_unsettled_inr","3065.33"),
+                    ("d08_gross_liability_upper_bound_inr","0"),("d08_unposted_inr","0")):
+            saved=r[k];r[k]=v;repin()
+            with self.subTest(key=k),self.assertRaises(ValueError):budget()
+            r[k]=saved;repin()
+        for k,v in (("project_cap_inr","9500"),("project_cap_inr","7500"),("maximum_total_inr","1999"),
+                    ("fresh_paid_run_approved",False),("budget_action","planning-only"),
+                    ("budget_approval_observed_at",(self.now-timedelta(hours=3)).isoformat())):
+            saved=approval[k];approval[k]=v
+            with self.subTest(key=k),self.assertRaises(ValueError):budget()
+            approval[k]=saved
+        # D09 group posts are historical, never D11 allowance credit.
+        groups["fdrt40-c41f23d11-infra"]="0";groups["fdrt40-c41f23d09-proof"]="40.00";query()
+        with self.assertRaisesRegex(ValueError,"attribution"):budget()
+        ledger["d11_attributed_posted_inr"]="60.00";query()
+        with self.assertRaisesRegex(ValueError,"cumulative"):budget()
+
+        groups["fdrt40-c41f23d09-proof"]="0";groups["fdrt40-c41f23d10-proof"]="40.00";query()
+        with self.assertRaisesRegex(ValueError,"D10 nonzero charge"):budget()
 
     def test_revised_cap_cannot_be_used_for_six_input_run(self):
         self.prepare(combined=True)
