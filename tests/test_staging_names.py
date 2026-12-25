@@ -1,6 +1,10 @@
 """Offline contract and byte-identical legacy inventory regression."""
 import sys
 import unittest
+import re
+import json
+import shutil
+import subprocess
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 from hashlib import sha256
@@ -83,5 +87,59 @@ class TestStagingNames(unittest.TestCase):
         check(m,pin,"foundation",{"status":"Succeeded","changes":changes},validate_manifest=reviewed)
         changes[-1]["resourceId"]=root+"fdrt40-c41f23d12-teardown-gh"
         with self.assertRaises(ValueError):check(m,pin,"foundation",{"status":"Succeeded","changes":changes},validate_manifest=reviewed)
+
+    def test_inline_bicep_names_match_python_profile(self):
+        root=Path(__file__).resolve().parents[1]
+        paths=[*sorted((root/"infra/t40-staging").glob("*.bicep")),
+               *sorted((root/"infra/t41-staging").glob("*.bicep")),
+               *[root/"infra/t22-smoke"/name for name in ("private-data.bicep","private-messaging.bicep")],
+               *[root/"infra/release"/name for name in ("t39-private-acr.bicep","t39-private-proof.bicep")]]
+        # Each deployed template has the same inline contract because Bicep
+        # imports switch resources to a symbolic object, incompatible with the
+        # reviewer's required resource-list shape. Non-deployed reference
+        # naming.bicep is compared too, if retained.
+        fields={"prefix":"prefix","network":"vnet","registry":"registry","inputs":"storage",
+                "functionStorage":"host_storage","search":"search","cosmos":"cosmos","bus":"bus","relay":"relay",
+                "speech":"speech","ocr":"ocr","functionApp":"function_app","functionPlan":"function_plan",
+                "apps":"aca_env","topic":"topic","vault":"vault","dnsLink":"dns_link"}
+        def expected(run_id):
+            n=names_for(run_id);x={k:getattr(n,v) for k,v in fields.items()}
+            x.update({"apiIdentity":n.identity("api"),"workerIdentity":n.identity("worker"),
+                      "readerIdentity":n.identity("reader"),"writerIdentity":n.identity("writer"),
+                      "publishIdentity":n.identity("publish-gh"),"teardownIdentity":n.identity("teardown-gh"),
+                      "pePrefix":n.private_endpoint("registry").removesuffix("-registry")})
+            return x
+        parsed=0
+        for path in paths:
+            text=path.read_text()
+            with self.subTest(path=path.name):
+                match=re.search(r"(?:var names =|func stagingNames\(runId string\) object =>)\s*runId == 'c41f23d12' \? \{(.*?)\n\} : \{(.*?)\n\}",text,re.S)
+                self.assertIsNotNone(match,"exact D12 profile selection and inline mapping required")
+                self.assertNotIn("import { stagingNames }",text)
+                for run_id,branch in ((D12_RUN,match[1]),("c41f23d11",match[2])):
+                    pairs=re.findall(r"^\s*(\w+): '(.*?)'\s*$",branch,re.M)
+                    self.assertEqual(len(pairs),len(dict(pairs)))
+                    actual={k:v.replace("${runId}",run_id) for k,v in pairs}
+                    self.assertEqual(actual,expected(run_id))
+                parsed+=1
+        self.assertGreaterEqual(parsed,19)
+
+    def test_compiled_d12_templates_retain_resource_list_shape(self):
+        root=Path(__file__).resolve().parents[1]
+        bicep=shutil.which("bicep") or str(Path.home()/".azure/bin/bicep")
+        if not Path(bicep).is_file():self.skipTest("standalone Bicep not installed")
+        paths=("t40-staging/foundation","t40-staging/function-storage","t40-staging/publisher",
+               "t40-staging/functions","t40-staging/runtime","t41-staging/providers-five",
+               "t41-staging/github-network-combined","t41-staging/github-secret-combined",
+               "t41-staging/recovery-data","t41-staging/access","t41-staging/activate-events")
+        def check_shape(template):
+            self.assertIsInstance(template["resources"],list)
+            for row in template["resources"]:
+                if row.get("type")=="Microsoft.Resources/deployments":
+                    check_shape(row["properties"]["template"])
+        for name in paths:
+            with self.subTest(template=name):
+                raw=subprocess.check_output([bicep,"build",str(root/"infra"/(name+".bicep")),"--stdout"])
+                check_shape(json.loads(raw))
 
 if __name__=="__main__":unittest.main()

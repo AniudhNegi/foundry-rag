@@ -104,7 +104,7 @@ class TestT40Runtime(unittest.TestCase):
             self.assertEqual(prop["configuration"]["registries"], "[variables('imagePull')]")
             pull = template["variables"]["imagePull"]
             self.assertEqual(len(pull), 1)
-            self.assertIn("-reader", pull[0]["identity"])
+            self.assertEqual(pull[0]["identity"], "[resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('names').readerIdentity)]")
             container = prop["template"]["containers"][0]
             image = container["image"]
             self.assertIn("variables('imageHost')", image)
@@ -219,7 +219,7 @@ class TestT40FunctionResources(unittest.TestCase):
         # PDF/text/media profiles must receive the identical keyless host URIs.
         common_settings = app_settings.split("if(contains(parameters('privateBlobFormats'), 'wav')", 1)[0]
         self.assertNotEqual(common_settings, app_settings)
-        self.assertEqual(t["variables"]["hostStorage"], "[format('fdrt40fn{0}', parameters('runId'))]")
+        self.assertEqual(t["variables"]["hostStorage"], "[variables('names').functionStorage]")
         self.assertEqual(t["variables"]["suffix"], "[environment().suffixes.storage]")
         for service in ("blob", "queue", "table"):
             name = f"AzureWebJobsStorage__{service}ServiceUri"
@@ -252,8 +252,9 @@ class TestT40FunctionResources(unittest.TestCase):
         self.assertEqual(role["properties"]["assignableScopes"], ["[resourceGroup().id]"])
         self.assertEqual(role["properties"]["permissions"][0]["actions"], ["Microsoft.Web/sites/publish/action"])
         assignment = next(x for x in t["resources"] if x["type"] == "Microsoft.Authorization/roleAssignments")
-        self.assertIn("Microsoft.Web/sites", assignment["scope"])
-        self.assertIn("-writer", json.dumps(assignment))
+        self.assertEqual(assignment["scope"], "[resourceId('Microsoft.Web/sites', variables('names').functionApp)]")
+        self.assertEqual(assignment["name"], "[guid(resourceId('Microsoft.Web/sites', variables('names').functionApp), resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('names').writerIdentity), 't40-scm-submit')]")
+        self.assertEqual(assignment["properties"]["principalId"], "[reference(resourceId('Microsoft.ManagedIdentity/userAssignedIdentities', variables('names').writerIdentity), '2023-01-31').principalId]")
 
 
 if __name__ == "__main__":
