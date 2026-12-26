@@ -210,18 +210,182 @@ def verify_d09_liability(cost, approval, now, run, pin, commit, posted, unsettle
         raise ValueError("D09 revised cap requires complete old and D08 reserves and tax")
 
 
+D12_RUN_GROUPS = frozenset((names_for(D12_RUN).resource_group, names_for(D12_RUN).managed_group))
+D12_PROJECT_GROUPS = D11_PROJECT_GROUPS | D12_RUN_GROUPS
+D12_PLANNING_CAP = Decimal("12500")
+D12_ALLOWANCE = Decimal("2000")
+D11_CONSERVATIVE_GROSS_FLOOR = Decimal("2000")
+OWNER_MESSAGE = re.compile(r"Sentinel_[a-f0-9]{32}")
+
+
+def d12_grouped_values(query, observed_at):
+    """A normalized, complete INR query over exactly the 44 project groups."""
+    if (not isinstance(query, dict) or query.get("observed_at") != observed_at
+            or query.get("group_scope") != sorted(D12_PROJECT_GROUPS)
+            or "nextLink" not in query or query["nextLink"] is not None
+            or not isinstance(query.get("rows"), list)):
+        raise ValueError("D12 requires an exact complete grouped query")
+    values = dict.fromkeys(D12_PROJECT_GROUPS, Decimal(0))
+    seen = set()
+    for row in query["rows"]:
+        if (not isinstance(row, dict) or set(row) != {"ResourceGroupName","PreTaxCost","Currency"}
+                or row.get("Currency") != "INR" or not isinstance(row.get("ResourceGroupName"), str)):
+            raise ValueError("D12 invalid grouped cost row")
+        name = row["ResourceGroupName"].casefold()
+        if name not in D12_PROJECT_GROUPS or name in seen:
+            raise ValueError("D12 duplicate or foreign grouped cost row")
+        seen.add(name)
+        values[name] = money(row["PreTaxCost"])
+    if not seen:
+        raise ValueError("D12 grouped cost query is empty")
+    return values
+
+
+def verify_d12_cost(cost, approval, now, run, pin, commit):
+    """A separate owner-approved D12 run, never a planning-cap authorization.
+
+    Keep the previous D11 full approved allowance as a conservative reserve
+    floor, not a guarantee of actual gross liability; independently review
+    actual D11 incurred exposure and cleanup. Credit only exact attributable
+    group postings. All prior reserve reductions require review, not estimates.
+    """
+    names = names_for(D12_RUN)
+    if (not isinstance(run, FiveModalityStagingRun) or run.stack != names.prefix
+            or run.resource_group != names.resource_group):
+        raise ValueError("D12 exact meaningful five-input scope required")
+    if (approval.get("project_cap_inr") != "12500" or approval.get("maximum_total_inr") != "2000"
+            or approval.get("budget_action") != "one-paid-run"
+            or approval.get("fresh_paid_run_approved") is not True):
+        raise ValueError("D12 paid staging is not authorized: exact D08/D09 approvals cannot be reused; separate fresh paid-run approval required")
+    bound = {"run":D12_RUN,"commit":commit,"manifest_sha256":pin}
+    if (not isinstance(pin,str) or not HEX.fullmatch(pin) or not re.fullmatch(r"[a-f0-9]{40}",str(commit))
+            or any(approval.get(k)!=v for k,v in bound.items())
+            or approval.get("approved_by")!=69972736 or approval.get("synthetic_only") is not True
+            or approval.get("single_run") is not True or approval.get("combined_tasks")!=["T41","T42","T43"]
+            or approval.get("release_profile")!="five-modalities-video-parked"):
+        raise ValueError("D12 exact owner-approved source, manifest and five-input scope required")
+    planning_id = approval.get("planning_cap_approval_message_id")
+    budget_id = approval.get("budget_approval_message_id")
+    launch_id = approval.get("message_id")
+    if (not all(isinstance(x,str) and OWNER_MESSAGE.fullmatch(x) for x in (planning_id,budget_id,launch_id))
+            or len({planning_id,budget_id,launch_id})!=3):
+        raise ValueError("D12 requires distinct planning, fresh budget and launch approval messages")
+    planning = cost.get("planning_cap_approval_evidence")
+    budget = cost.get("budget_approval_evidence")
+    if (not isinstance(planning,dict) or not isinstance(budget,dict)
+            or not all(HEX.fullmatch(str(approval.get(k,""))) for k in ("planning_cap_approval_evidence_sha256","budget_approval_evidence_sha256"))
+            or hash_json(planning)!=approval["planning_cap_approval_evidence_sha256"]
+            or hash_json(budget)!=approval["budget_approval_evidence_sha256"]
+            or planning.get("message_id")!=planning_id or planning.get("approved_by")!=69972736
+            or planning.get("run")!=D12_RUN or planning.get("project_cap_inr")!="12500"
+            or planning.get("planning_only") is not True or planning.get("delivery_timestamp_verified") is not True
+            or budget.get("message_id")!=budget_id or budget.get("approved_by")!=69972736
+            or budget.get("run")!=D12_RUN or budget.get("source_commit")!=commit
+            or budget.get("planning_cap_approval_message_id")!=planning_id
+            or budget.get("budget_action")!="one-paid-run" or budget.get("fresh_paid_run_approved") is not True
+            or budget.get("delivery_timestamp_verified") is not True
+            or budget.get("project_cap_inr")!="12500" or budget.get("maximum_total_inr")!="2000"
+            or cost.get("budget_approval_message_id")!=budget_id
+            or cost.get("planning_cap_approval_evidence_sha256")!=approval["planning_cap_approval_evidence_sha256"]
+            or cost.get("budget_approval_evidence_sha256")!=approval["budget_approval_evidence_sha256"]):
+        raise ValueError("D12 missing exact independently reviewed budget and planning evidence")
+    try:
+        start=utc(run.started); now=utc(now); p_at=utc(planning["observed_at"]); b_at=utc(budget["observed_at"])
+        launch=utc(approval["observed_at"]); cost_at=utc(cost["observed_at"])
+        if (utc(budget["planned_start"])!=start or utc(approval["budget_approval_observed_at"])!=b_at
+                or utc(cost["budget_approval_observed_at"])!=b_at
+                or not p_at<=b_at<=launch<=min(now,start+timedelta(minutes=10))
+                or not start-timedelta(hours=2)<=b_at<=start
+                or not timedelta(0)<=now-cost_at<=timedelta(minutes=30)):
+            raise ValueError
+    except (KeyError,TypeError,ValueError):
+        raise ValueError("D12 stale or mismatched action-time budget, launch, or cost evidence") from None
+    if (cost.get("currency")!="INR" or cost.get("run")!=D12_RUN
+            or cost.get("source_commit")!=commit or cost.get("manifest_sha256")!=pin
+            or cost.get("unposted_usage_accounted_for") is not True
+            or cost.get("project_cap_inr")!="12500" or cost.get("maximum_total_inr")!="2000"):
+        raise ValueError("D12 exact cost snapshot binding required")
+    posted=money(cost["posted"]); unsettled=money(cost["unsettled_reserve"]); tax=money(cost["prior_tax_reserve"])
+    estimate=money(cost["estimated_total_with_tax"])
+    if not Decimal(0)<estimate<=D12_ALLOWANCE:
+        raise ValueError("D12 tax-inclusive estimate exceeds exact approved allowance")
+    query=cost.get("posted_query"); values=d12_grouped_values(query,cost["observed_at"])
+    ledger=cost.get("d12_cost_ledger")
+    if (not isinstance(ledger,dict) or hash_json(ledger)!=cost.get("d12_cost_ledger_sha256")
+            or any(ledger.get(k)!=v for k,v in bound.items()) or ledger.get("currency")!="INR"
+            or ledger.get("observed_at")!=cost["observed_at"] or ledger.get("query_complete") is not True
+            or ledger.get("group_scope_sha256")!=hash_json(sorted(D12_PROJECT_GROUPS))
+            or ledger.get("query_response_sha256")!=hash_json(query)
+            or cost.get("posted_query_sha256")!=hash_json(query)
+            or not isinstance(ledger.get("posted_by_group"),dict)
+            or set(ledger["posted_by_group"])!=D12_PROJECT_GROUPS
+            or {k:money(v) for k,v in ledger["posted_by_group"].items()}!=values
+            or sum(values.values(),Decimal(0))!=posted or money(ledger.get("project_posted_inr"))!=posted):
+        raise ValueError("D12 exact 44-group ledger differs from fresh grouped query")
+    def total(rows,groups):return sum((rows[g] for g in groups),Decimal(0))
+    d12_attributed=total(values,D12_RUN_GROUPS)
+    if money(ledger.get("d12_attributed_posted_inr"))!=d12_attributed or d12_attributed>D12_ALLOWANCE:
+        raise ValueError("D12 exact current-run attribution exceeds allowance or differs from query")
+    if total(values,D09_RUN_GROUPS|D10_RUN_GROUPS)!=0:
+        raise ValueError("D12 earlier no-paid run has unexpected cost; reconcile separately")
+    r=cost.get("liability_reconciliation")
+    # Reuse every existing earlier-reserve check, not any previous approval.
+    verify_d09_liability(cost,approval,now,run,pin,commit,posted-d12_attributed,unsettled,tax)
+    if (r.get("project_cap_inr")!="12500" or r.get("planning_cap_approval_message_id")!=planning_id
+            or r.get("budget_approval_evidence_sha256")!=approval["budget_approval_evidence_sha256"]
+            or r.get("planning_cap_approval_evidence_sha256")!=approval["planning_cap_approval_evidence_sha256"]
+            or r.get("d09_paid_launch_started") is not False or r.get("d09_no_paid_stacks_verified") is not True
+            or r.get("d09_admin_cleanup_verified") is not True or r.get("d10_paid_launch_started") is not False
+            or r.get("d10_no_paid_stacks_verified") is not True or r.get("d10_admin_cleanup_verified") is not True
+            or r.get("d10_attributed_posted_inr")!="0"
+            or r.get("d11_run_id")!="c41f23d11" or r.get("d11_paid_launch_started") is not True
+            or r.get("d11_source_commit")!="3e619c4b959f35881541b1e3f0849cbffc390e7e"
+            or r.get("d11_teardown_verified") is not True or r.get("d11_admin_cleanup_verified") is not True
+            or r.get("d11_stacks_absent") is not True or r.get("d11_roles_absent") is not True
+            or type(r.get("d11_resources_absent_count")) is not int or r["d11_resources_absent_count"]!=134
+            or r.get("d11_liability_independently_reviewed") is not True
+            or not all(HEX.fullmatch(str(r.get(k,""))) for k in (
+                "d09_cleanup_evidence_sha256","d10_cleanup_evidence_sha256","d11_manifest_sha256",
+                "d11_cleanup_evidence_sha256","d11_admin_cleanup_evidence_sha256",
+                "d11_liability_evidence_sha256","credit_evidence_sha256"))):
+        raise ValueError("D12 requires exact prior D09/D10/D11 cleanup and independently reviewed D11 liability evidence")
+    prior_query=r.get("reviewed_posted_query")
+    prior=d12_grouped_values(prior_query,r["observed_at"])
+    if (hash_json(prior_query)!=r["posted_group_receipt_sha256"]
+            or total(prior,D12_RUN_GROUPS)!=0 or total(prior,D09_RUN_GROUPS|D10_RUN_GROUPS)!=0
+            or any(values[g]<prior[g] for g in D12_PROJECT_GROUPS)
+            or sum(prior.values(),Decimal(0))!=money(r["posted_at_reconciliation_inr"])):
+        raise ValueError("D12 immutable prior grouped query or monotonic posting evidence differs")
+    d06=total(prior,{"fdrt40-c41f23d06-proof","fdrt40-c41f23d06-infra"})
+    d08=total(prior,{"fdrt40-c41f23d08-proof","fdrt40-c41f23d08-infra"})
+    d11=total(prior,D11_RUN_GROUPS)
+    gross08=money(r["d08_gross_liability_upper_bound_inr"]); gross11=money(r["d11_gross_liability_upper_bound_inr"])
+    unposted11=money(r["d11_unposted_inr"])
+    if (d06<Decimal("434.66") or gross08<Decimal("1100") or money(r["d08_attributed_posted_inr"])!=d08
+            or gross11<D11_CONSERVATIVE_GROSS_FLOOR or money(r["d11_attributed_posted_inr"])!=d11
+            or d11>gross11 or unposted11!=gross11-d11):
+        raise ValueError("D12 prior D08/D11 liability and exact attributed posting invalid")
+    minimum=money(r["remaining_old_unsettled_inr"])+money(r["d08_unposted_inr"])+unposted11
+    if unsettled<minimum or tax<Decimal("500"):
+        raise ValueError("D12 requires full independently reconciled unsettled and tax reserves")
+    try:
+        credit_at=utc(r["credit_observed_at"])
+        if (not start-timedelta(minutes=30)<=credit_at<=utc(r["observed_at"])<=launch
+                or not utc(r["d11_cleanup_observed_at"])<=utc(r["d11_admin_cleanup_observed_at"])<start
+                or money(r["remaining_credit_inr"])<unsettled+tax+D12_ALLOWANCE):
+            raise ValueError
+    except (KeyError,TypeError,ValueError):
+        raise ValueError("D12 fresh actual credit or prior cleanup timing inadequate") from None
+    if posted+unsettled+tax+(D12_ALLOWANCE-d12_attributed)>D12_PLANNING_CAP:
+        raise ValueError("D12 cumulative project budget would be exceeded")
+    return posted
+
+
 def verify_cost(cost, approval, now, run, pin, commit):
     """Reserve all outstanding charges and the approved whole-test amount."""
-    # D12 naming was approved, not a paid run or a new project cap. Do not
-    # let historical generic five-input allowances or D11 reconciliation
-    # authorize the renamed namespace. A separate reviewed fresh D12 budget
-    # and D11 liability policy must be implemented before its first write.
+    # A planning cap alone cannot authorize a paid D12 launch.
     if run.run_id == D12_RUN:
-        names = names_for(D12_RUN)
-        if (not isinstance(run, FiveModalityStagingRun) or run.stack != names.prefix
-                or run.resource_group != names.resource_group):
-            raise ValueError("D12 exact meaningful five-input scope required")
-        raise ValueError("D12 paid staging is not authorized: exact D08/D09 approvals cannot be reused; fresh independently reviewed budget and liability policy required")
+        return verify_d12_cost(cost,approval,now,run,pin,commit)
     if cost.get("currency") != "INR" or not timedelta(0) <= now - utc(cost["observed_at"]) <= timedelta(minutes=30):
         raise ValueError("refresh actual INR spend")
     if (approval.get("run") != run.run_id or approval.get("manifest_sha256") != pin
